@@ -80,8 +80,8 @@ public class LoginFrame extends JFrame {
         hgc.gridy++;
         hgc.insets = new Insets(24, 0, 0, 0);
         JLabel guideLbl = new JLabel("<html><div style='color:#A7F3D0;font-size:10px;'>"
-                + "Faculty Guide: Mr. R.P. Ram Vignesh<br>"
-                + "B.Tech Smart City OOP Project"
+                + "Smart City Automated Parking<br>"
+                + "by hpy.sy"
                 + "</div></html>");
         hero.add(guideLbl, hgc);
 

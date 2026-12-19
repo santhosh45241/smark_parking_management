@@ -110,7 +110,7 @@ public class MainDashboard extends JFrame {
 
         JLabel welcomeLbl = new JLabel("Signed in as: " + session.getDisplayName()
                 + "   |   Role: " + session.getRole()
-                + "   |   Guide: Mr. R.P. Ram Vignesh");
+                + "   |   by hpy.sy");
         welcomeLbl.setFont(new Font("Segoe UI", Font.BOLD, 12));
 
         JPanel rightTop = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));

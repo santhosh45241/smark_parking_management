@@ -228,7 +228,7 @@
     document.getElementById("loginView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     document.getElementById("topbarMeta").textContent =
-      `Signed in as: ${session.displayName}  |  Role: ${session.role}  |  Guide: Mr. R.P. Ram Vignesh`;
+      `Signed in as: ${session.displayName}  |  Role: ${session.role}  |  by hpy.sy`;
     applyTheme();
     renderNav();
     navigate("dashboard");

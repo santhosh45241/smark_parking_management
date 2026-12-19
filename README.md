@@ -3,7 +3,7 @@
 A complete, modern **Smart City Desktop Application** built with **Java 17+**, **Java Swing (FlatLaf)**, **MySQL 8+**, **JDBC**, and **Maven**.
 
 - **Domain:** Object-Oriented Programming / Smart City
-- **Faculty Guide:** Mr. R.P. Ram Vignesh
+- **Created by:** hpy.sy
 - **Tech Stack:** Java 17+, Java Swing + FlatLaf, MySQL 8+, JDBC, JFreeChart, ZXing, OpenPDF, Apache POI, JUnit 5
 
 ---
