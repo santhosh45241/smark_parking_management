@@ -212,7 +212,7 @@ INSERT IGNORE INTO system_settings (setting_name, setting_value) VALUES
 ('alerts_enabled', 'true'),
 ('occupancy_alert_threshold', '80'),
 ('mobile_greeting_enabled', 'true'),
-('qr_portal_base_url', 'https://smartparking.city/ticket'),
+('qr_portal_base_url', 'https://smark-parking-management.vercel.app/ticket'),
 ('sms_provider', 'NONE_DEMO'),
 ('sms_sender_number', ''),
 ('sms_account_id', ''),

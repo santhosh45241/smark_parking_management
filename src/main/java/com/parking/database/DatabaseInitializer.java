@@ -71,6 +71,13 @@ public final class DatabaseInitializer {
                 addColumnIfMissing(conn, dbName, "parking_records", "applied_additional_rate",
                         "DECIMAL(10,2) NULL AFTER applied_first_rate");
             }
+            if (tableExists(conn, dbName, "system_settings")) {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "UPDATE system_settings SET setting_value = 'https://smark-parking-management.vercel.app/ticket' "
+                                + "WHERE setting_name = 'qr_portal_base_url' AND setting_value = 'https://smartparking.city/ticket'")) {
+                    ps.executeUpdate();
+                }
+            }
         }
     }
 

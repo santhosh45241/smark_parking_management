@@ -406,7 +406,7 @@ public class SettingsPanel extends JPanel implements RefreshablePanel {
                     evRateField.setText(settings.getOrDefault("ev_charging_hourly_rate", "40.00"));
                     lostFeeField.setText(settings.getOrDefault("lost_ticket_fee", "100.00"));
                     occThresholdField.setText(settings.getOrDefault("occupancy_alert_threshold", "80"));
-                    qrPortalUrlField.setText(settings.getOrDefault("qr_portal_base_url", "https://smartparking.city/ticket"));
+                    qrPortalUrlField.setText(settings.getOrDefault("qr_portal_base_url", "https://smark-parking-management.vercel.app/ticket"));
                     smsProviderBox.setSelectedItem(SmsProvider.fromString(settings.getOrDefault("sms_provider", "NONE_DEMO")));
                     smsSenderField.setText(settings.getOrDefault("sms_sender_number", ""));
                     smsAccountIdField.setText(settings.getOrDefault("sms_account_id", ""));

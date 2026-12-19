@@ -115,7 +115,7 @@ public class MessagingService {
     }
 
     public String buildOnlineQrLink(ParkingTicket ticket) {
-        String baseUrl = settingsDAO.getString("qr_portal_base_url", "https://smartparking.city/ticket").trim();
+        String baseUrl = settingsDAO.getString("qr_portal_base_url", "https://smark-parking-management.vercel.app/ticket").trim();
         String sep = baseUrl.contains("?") ? "&" : "?";
         return baseUrl + sep
                 + "ticket=" + urlEncode(ticket.getTicketId())
