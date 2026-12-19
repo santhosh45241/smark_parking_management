@@ -511,10 +511,17 @@
     });
   }
 
+  function renderQrInto(el, data, size = 200) {
+    if (!el || typeof QRCode === "undefined") return;
+    QRCode.toString(data, { type: "svg", width: size, margin: 1 }, (err, svg) => {
+      if (!err) el.innerHTML = svg;
+    });
+  }
+
   function showEntryTicketPreview(info) {
     const { record, qrLink, waUri } = info;
     const payload = `SPLMS|TKT:${record.ticketId}|VEH:${record.vehicleNumber}|SLOT:${record.slotId}`;
-    document.getElementById("eQrBox").innerHTML = `<img src="/api/qr?data=${encodeURIComponent(payload)}" alt="QR" width="200" height="200" />`;
+    renderQrInto(document.getElementById("eQrBox"), payload, 200);
     document.getElementById("eTicketMeta").innerHTML = `
       <div><b>Ticket ID:</b> ${esc(record.ticketId)}</div>
       <div><b>Vehicle:</b> ${esc(record.vehicleNumber)} (${esc(CATEGORIES[record.vehicleType].label)})</div>
@@ -617,7 +624,7 @@
       openModal(`
         <h3 style="margin-top:0;">UPI Payment Link &amp; QR (${esc(rec.vehicleNumber)})</h3>
         <div style="text-align:center;margin:10px 0;">
-          <img src="/api/qr?data=${encodeURIComponent(upiLink)}" width="200" height="200" alt="UPI QR" />
+          <div id="modalUpiQr" style="display:inline-block;"></div>
           <div style="font-size:1.3rem;font-weight:800;color:var(--emerald-dark);margin-top:6px;">INR ${total.toFixed(2)}</div>
           <div style="font-size:0.82rem;color:var(--muted);">UPI ID: ${esc(state.settings.upiVpa)}</div>
         </div>
@@ -628,6 +635,7 @@
           <button class="btn" onclick="document.getElementById('modalBackdrop').classList.add('hidden')">Close</button>
         </div>
       `);
+      renderQrInto(document.getElementById("modalUpiQr"), upiLink, 200);
     });
 
     document.getElementById("xConfirmBtn").addEventListener("click", () => {

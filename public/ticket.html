@@ -78,9 +78,7 @@
       <p>Present this QR code at the exit gate</p>
     </div>
     <div class="ticket-body">
-      <div class="qr-box">
-        <img id="qrImg" alt="Digital Parking QR Code" width="210" height="210" />
-      </div>
+      <div id="qrBox" class="qr-box"></div>
       <div>
         <span id="vehBadge" class="veh-badge">-</span>
       </div>
@@ -96,6 +94,7 @@
     </div>
   </div>
 
+  <script src="/qrcode.min.js"></script>
   <script>
     const params = new URLSearchParams(window.location.search);
     const ticket = (params.get("ticket") || "TKT-DEMO-0001").trim();
@@ -107,7 +106,9 @@
     document.getElementById("ticketVal").textContent = ticket;
     document.getElementById("slotVal").textContent = slot;
     document.getElementById("payloadVal").textContent = payload;
-    document.getElementById("qrImg").src = "/api/qr?data=" + encodeURIComponent(payload);
+    QRCode.toString(payload, { type: "svg", width: 210, margin: 1 }, (err, svg) => {
+      if (!err) document.getElementById("qrBox").innerHTML = svg;
+    });
   </script>
 </body>
 </html>
