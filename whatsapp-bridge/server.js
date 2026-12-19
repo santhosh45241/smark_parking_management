@@ -5,6 +5,7 @@ const QRCode = require('qrcode');
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 
 const PORT = Number(process.env.WA_BRIDGE_PORT || 3847);
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
 function findBrowserExecutable() {
     const candidates = [
@@ -95,7 +96,36 @@ client.on('disconnected', (reason) => {
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
+const staticPublicDir = path.join(__dirname, 'public');
+if (fs.existsSync(staticPublicDir)) {
+    app.use(express.static(staticPublicDir));
+}
+
+app.get('/', (req, res) => {
+    const file = path.join(staticPublicDir, 'index.html');
+    if (fs.existsSync(file)) {
+        return res.sendFile(file);
+    }
+    res.status(200).send('Smart Parking Lot Management System');
+});
+
+app.get('/ticket', (req, res) => {
+    const file = path.join(staticPublicDir, 'ticket.html');
+    if (fs.existsSync(file)) {
+        return res.sendFile(file);
+    }
+    res.status(404).send('Ticket viewer not found');
+});
+
 app.get('/status', (req, res) => {
+    if (IS_VERCEL) {
+        return res.json({
+            ready: false,
+            authenticated: false,
+            mode: 'vercel-portal',
+            statusText: 'Online QR Ticket Portal active. WhatsApp bridge runs locally on Windows.'
+        });
+    }
     res.json(state);
 });
 
@@ -155,10 +185,14 @@ app.post('/send', async (req, res) => {
     }
 });
 
-app.listen(PORT, '127.0.0.1', () => {
-    console.log(`Smart Parking WhatsApp Bridge listening on http://127.0.0.1:${PORT}`);
-    client.initialize().catch(err => {
-        console.error('Failed to initialize WhatsApp client:', err);
-        state.statusText = 'Init error: ' + err.message;
+if (!IS_VERCEL) {
+    app.listen(PORT, '127.0.0.1', () => {
+        console.log(`Smart Parking WhatsApp Bridge listening on http://127.0.0.1:${PORT}`);
+        client.initialize().catch(err => {
+            console.error('Failed to initialize WhatsApp client:', err);
+            state.statusText = 'Init error: ' + err.message;
+        });
     });
-});
+}
+
+module.exports = app;
