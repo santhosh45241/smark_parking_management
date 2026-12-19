@@ -85,11 +85,11 @@
       <div class="meta">
         <div class="row"><span>Ticket ID</span><span id="ticketVal">-</span></div>
         <div class="row"><span>Assigned Slot</span><span id="slotVal">-</span></div>
-        <div class="row"><span>QR Payload</span><span id="payloadVal">-</span></div>
+        <div id="entryRow" class="row" style="display:none;"><span>Entry Time</span><span id="entryVal">-</span></div>
+        <div class="row"><span>Status</span><span style="color:#065f46;">ACTIVE PASS</span></div>
       </div>
       <div class="actions">
         <button class="btn-print" onclick="window.print()">Print / Save PDF</button>
-        <a class="home-link" href="/">Open Dashboard</a>
       </div>
     </div>
   </div>
@@ -100,12 +100,16 @@
     const ticket = (params.get("ticket") || "TKT-DEMO-0001").trim();
     const vehicle = (params.get("vehicle") || "TN01AB1234").trim().toUpperCase();
     const slot = (params.get("slot") || "CAR-01").trim().toUpperCase();
+    const entry = (params.get("entry") || "").trim();
     const payload = `SPLMS|TKT:${ticket}|VEH:${vehicle}|SLOT:${slot}`;
 
     document.getElementById("vehBadge").textContent = vehicle;
     document.getElementById("ticketVal").textContent = ticket;
     document.getElementById("slotVal").textContent = slot;
-    document.getElementById("payloadVal").textContent = payload;
+    if (entry) {
+      document.getElementById("entryRow").style.display = "flex";
+      document.getElementById("entryVal").textContent = entry;
+    }
     QRCode.toString(payload, { type: "svg", width: 210, margin: 1 }, (err, svg) => {
       if (!err) document.getElementById("qrBox").innerHTML = svg;
     });
