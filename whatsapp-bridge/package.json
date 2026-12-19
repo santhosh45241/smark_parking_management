@@ -1,0 +1,14 @@
+{
+  "name": "smart-parking-whatsapp-bridge",
+  "version": "1.0.0",
+  "description": "Local WhatsApp Web bridge for Smart Parking Lot Management System",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "whatsapp-web.js": "^1.26.0"
+  }
+}

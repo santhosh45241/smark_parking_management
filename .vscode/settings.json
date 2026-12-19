@@ -1,0 +1,5 @@
+{
+    "maven.executable.path": "C:\\Users\\santh\\.maven\\maven-3.10.3\\bin\\mvn.cmd",
+    "java.configuration.updateBuildConfiguration": "automatic",
+    "java.compile.nullAnalysis.mode": "automatic"
+}

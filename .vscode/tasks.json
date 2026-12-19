@@ -1,0 +1,28 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Maven: Build & Package JAR",
+            "type": "shell",
+            "command": "C:\\Users\\santh\\.maven\\maven-3.10.3\\bin\\mvn.cmd clean package -DskipTests",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": "$maven"
+        },
+        {
+            "label": "Maven: Run All Tests",
+            "type": "shell",
+            "command": "C:\\Users\\santh\\.maven\\maven-3.10.3\\bin\\mvn.cmd test",
+            "group": "test",
+            "problemMatcher": "$maven"
+        },
+        {
+            "label": "Run Packaged JAR",
+            "type": "shell",
+            "command": "java -jar target\\smart-parking-system.jar",
+            "dependsOn": "Maven: Build & Package JAR"
+        }
+    ]
+}

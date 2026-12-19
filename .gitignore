@@ -1,0 +1,18 @@
+# Maven build outputs
+target/
+dependency-reduced-pom.xml
+
+# Local WhatsApp Web session & Node dependencies (contains private session tokens)
+whatsapp-bridge/node_modules/
+whatsapp-bridge/.wwebjs_auth/
+whatsapp-bridge/.wwebjs_cache/
+whatsapp-bridge/bridge.log
+
+# User-local secrets/overrides
+.smart-parking/
+
+# IDE & OS files
+*.iml
+.idea/
+.DS_Store
+Thumbs.db

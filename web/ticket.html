@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Online QR Parking Ticket - Smart Parking</title>
+  <style>
+    :root {
+      --emerald: #10b981;
+      --emerald-deep: #064e3b;
+      --bg: #f1f5f9;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .ticket-card {
+      width: 100%;
+      max-width: 440px;
+      background: #ffffff;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.12);
+      border: 1px solid #e2e8f0;
+    }
+    .ticket-header {
+      background: linear-gradient(135deg, var(--emerald-deep), #065f46);
+      color: #ffffff;
+      padding: 22px 24px;
+      text-align: center;
+    }
+    .ticket-header h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: 0.03em;
+    }
+    .ticket-header p {
+      margin: 4px 0 0;
+      color: #a7f3d0;
+      font-size: 0.85rem;
+    }
+    .ticket-body {
+      padding: 24px;
+      text-align: center;
+    }
+    .qr-box {
+      display: inline-flex;
+      padding: 14px;
+      border-radius: 14px;
+      border: 2px dashed #cbd5e1;
+      background: #ffffff;
+      margin-bottom: 18px;
+    }
+    .veh-badge {
+      display: inline-block;
+      background: #ecfdf5;
+      color: var(--emerald-deep);
+      border: 1px solid #a7f3d0;
+      font-weight: 700;
+      font-size: 1.35rem;
+      padding: 6px 18px;
+      border-radius: 10px;
+      margin-bottom: 16px;
+      letter-spacing: 0.04em;
+    }
+    .meta {
+      text-align: left;
+      background: #f8fafc;
+      border-radius: 12px;
+      padding: 14px 16px;
+      border: 1px solid #e2e8f0;
+      margin-bottom: 18px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 0;
+      font-size: 0.92rem;
+    }
+    .row span:first-child { color: var(--muted); font-weight: 600; }
+    .row span:last-child { font-weight: 700; word-break: break-all; text-align: right; }
+    .actions {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    button, a.home-link {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-weight: 600;
+      font-size: 0.9rem;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn-print { background: var(--emerald); color: #ffffff; }
+    .home-link { background: #e2e8f0; color: var(--text); }
+    @media print {
+      .actions { display: none; }
+      body { background: #ffffff; }
+      .ticket-card { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="ticket-card">
+    <div class="ticket-header">
+      <h1>SMART PARKING DIGITAL TICKET</h1>
+      <p>Present this QR code at the exit gate</p>
+    </div>
+    <div class="ticket-body">
+      <div class="qr-box">
+        <img id="qrImg" alt="Digital Parking QR Code" width="210" height="210" />
+      </div>
+      <div>
+        <span id="vehBadge" class="veh-badge">-</span>
+      </div>
+      <div class="meta">
+        <div class="row"><span>Ticket ID</span><span id="ticketVal">-</span></div>
+        <div class="row"><span>Assigned Slot</span><span id="slotVal">-</span></div>
+        <div class="row"><span>QR Payload</span><span id="payloadVal">-</span></div>
+      </div>
+      <div class="actions">
+        <button class="btn-print" onclick="window.print()">Print / Save PDF</button>
+        <a class="home-link" href="/">Portal Home</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const ticket = (params.get("ticket") || "TKT-DEMO-0001").trim();
+    const vehicle = (params.get("vehicle") || "TN01AB1234").trim().toUpperCase();
+    const slot = (params.get("slot") || "CAR-01").trim().toUpperCase();
+    const payload = `SPLMS|TKT:${ticket}|VEH:${vehicle}|SLOT:${slot}`;
+
+    document.getElementById("vehBadge").textContent = vehicle;
+    document.getElementById("ticketVal").textContent = ticket;
+    document.getElementById("slotVal").textContent = slot;
+    document.getElementById("payloadVal").textContent = payload;
+
+    const qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=" + encodeURIComponent(payload);
+    document.getElementById("qrImg").src = qrUrl;
+  </script>
+</body>
+</html>
