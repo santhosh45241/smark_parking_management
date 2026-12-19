@@ -70,11 +70,11 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
     private final JTextField ownerNameField = new JTextField(14);
     private final JTextField contactField = new JTextField(14);
     private final JCheckBox autoEntryTimeBox = new JCheckBox("Auto Current Registration Time", true);
-    private final JTextField entryDateField = new JTextField(10);
-    private final JTextField entryTimeField = new JTextField(10);
-    private final JTextField blockMinutesField = new JTextField("60", 6);
-    private final JTextField firstRateField = new JTextField("30.00", 8);
-    private final JTextField additionalRateField = new JTextField("20.00", 8);
+    private final JTextField entryDateField = new JTextField(9);
+    private final JTextField entryTimeField = new JTextField(9);
+    private final JTextField blockMinutesField = new JTextField("60", 4);
+    private final JTextField firstRateField = new JTextField("30.00", 5);
+    private final JTextField additionalRateField = new JTextField("20.00", 5);
     private final JCheckBox sendMobileQrBox = new JCheckBox("Send Online QR & Greeting to Mobile Number", true);
     private final JLabel availabilityHint = new JLabel("Checking compatible slots...");
     private final JButton registerBtn = UIHelper.createPrimaryButton("Register & Allocate Slot");
@@ -119,10 +119,10 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
         body.setOpaque(false);
 
         // Left: Registration Form Card
-        JPanel formCard = UIHelper.createCardPanel(20);
+        JPanel formCard = UIHelper.createCardPanel(16);
         formCard.setLayout(new GridBagLayout());
         GridBagConstraints gc = new GridBagConstraints();
-        gc.insets = new Insets(6, 6, 6, 6);
+        gc.insets = new Insets(4, 5, 4, 5);
         gc.fill = GridBagConstraints.HORIZONTAL;
         gc.anchor = GridBagConstraints.WEST;
 
@@ -155,14 +155,11 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
         addField(formCard, gc, row++, "Entry Date (YYYY-MM-DD)", entryDateField);
         addField(formCard, gc, row++, "Entry Time (HH:mm:ss)", entryTimeField);
 
-        JPanel rateRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JPanel rateRow = new JPanel(new GridLayout(1, 3, 6, 0));
         rateRow.setOpaque(false);
-        rateRow.add(new JLabel("Mins:"));
-        rateRow.add(blockMinutesField);
-        rateRow.add(new JLabel("1st ₹:"));
-        rateRow.add(firstRateField);
-        rateRow.add(new JLabel("Extra ₹:"));
-        rateRow.add(additionalRateField);
+        rateRow.add(labeledMini("Mins", blockMinutesField));
+        rateRow.add(labeledMini("1st ₹", firstRateField));
+        rateRow.add(labeledMini("Extra ₹", additionalRateField));
         addField(formCard, gc, row++, "Tariff (Editable) *", rateRow);
 
         gc.gridx = 0;
@@ -218,7 +215,7 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
         centerTicket.add(details, BorderLayout.CENTER);
         ticketCard.add(centerTicket, BorderLayout.CENTER);
 
-        JPanel ticketBtns = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
+        JPanel ticketBtns = new JPanel(new GridLayout(2, 2, 8, 6));
         ticketBtns.setOpaque(false);
         printTicketBtn.setEnabled(false);
         savePngBtn.setEnabled(false);
@@ -230,7 +227,13 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
         ticketBtns.add(sendQrMsgBtn);
         ticketCard.add(ticketBtns, BorderLayout.SOUTH);
 
-        body.add(formCard);
+        javax.swing.JScrollPane formScroll = new javax.swing.JScrollPane(formCard);
+        formScroll.setBorder(null);
+        formScroll.setOpaque(false);
+        formScroll.getViewport().setOpaque(false);
+        formScroll.getVerticalScrollBar().setUnitIncrement(14);
+
+        body.add(formScroll);
         body.add(ticketCard);
         add(body, BorderLayout.CENTER);
 
@@ -278,6 +281,16 @@ public class VehicleEntryPanel extends JPanel implements RefreshablePanel {
         gc.gridx = 1;
         gc.weightx = 0.65;
         panel.add(comp, gc);
+    }
+
+    private JPanel labeledMini(String label, java.awt.Component comp) {
+        JPanel p = new JPanel(new BorderLayout(4, 0));
+        p.setOpaque(false);
+        JLabel l = new JLabel(label);
+        l.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        p.add(l, BorderLayout.WEST);
+        p.add(comp, BorderLayout.CENTER);
+        return p;
     }
 
     private JLabel boldLbl(String text) {

@@ -38,70 +38,29 @@
       padding: 22px 24px;
       text-align: center;
     }
-    .ticket-header h1 {
-      margin: 0;
-      font-size: 1.25rem;
-      letter-spacing: 0.03em;
-    }
-    .ticket-header p {
-      margin: 4px 0 0;
-      color: #a7f3d0;
-      font-size: 0.85rem;
-    }
-    .ticket-body {
-      padding: 24px;
-      text-align: center;
-    }
+    .ticket-header h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.03em; }
+    .ticket-header p { margin: 4px 0 0; color: #a7f3d0; font-size: 0.85rem; }
+    .ticket-body { padding: 24px; text-align: center; }
     .qr-box {
-      display: inline-flex;
-      padding: 14px;
-      border-radius: 14px;
-      border: 2px dashed #cbd5e1;
-      background: #ffffff;
-      margin-bottom: 18px;
+      display: inline-flex; padding: 14px; border-radius: 14px;
+      border: 2px dashed #cbd5e1; background: #ffffff; margin-bottom: 18px;
     }
     .veh-badge {
-      display: inline-block;
-      background: #ecfdf5;
-      color: var(--emerald-deep);
-      border: 1px solid #a7f3d0;
-      font-weight: 700;
-      font-size: 1.35rem;
-      padding: 6px 18px;
-      border-radius: 10px;
-      margin-bottom: 16px;
-      letter-spacing: 0.04em;
+      display: inline-block; background: #ecfdf5; color: var(--emerald-deep);
+      border: 1px solid #a7f3d0; font-weight: 700; font-size: 1.35rem;
+      padding: 6px 18px; border-radius: 10px; margin-bottom: 16px; letter-spacing: 0.04em;
     }
     .meta {
-      text-align: left;
-      background: #f8fafc;
-      border-radius: 12px;
-      padding: 14px 16px;
-      border: 1px solid #e2e8f0;
-      margin-bottom: 18px;
+      text-align: left; background: #f8fafc; border-radius: 12px;
+      padding: 14px 16px; border: 1px solid #e2e8f0; margin-bottom: 18px;
     }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 6px 0;
-      font-size: 0.92rem;
-    }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 0.92rem; }
     .row span:first-child { color: var(--muted); font-weight: 600; }
     .row span:last-child { font-weight: 700; word-break: break-all; text-align: right; }
-    .actions {
-      display: flex;
-      gap: 10px;
-      justify-content: center;
-    }
+    .actions { display: flex; gap: 10px; justify-content: center; }
     button, a.home-link {
-      border: none;
-      border-radius: 10px;
-      padding: 10px 16px;
-      font-weight: 600;
-      font-size: 0.9rem;
-      cursor: pointer;
-      text-decoration: none;
+      border: none; border-radius: 10px; padding: 10px 16px;
+      font-weight: 600; font-size: 0.9rem; cursor: pointer; text-decoration: none;
     }
     .btn-print { background: var(--emerald); color: #ffffff; }
     .home-link { background: #e2e8f0; color: var(--text); }
@@ -132,7 +91,7 @@
       </div>
       <div class="actions">
         <button class="btn-print" onclick="window.print()">Print / Save PDF</button>
-        <a class="home-link" href="/">Portal Home</a>
+        <a class="home-link" href="/">Open Dashboard</a>
       </div>
     </div>
   </div>
@@ -148,9 +107,7 @@
     document.getElementById("ticketVal").textContent = ticket;
     document.getElementById("slotVal").textContent = slot;
     document.getElementById("payloadVal").textContent = payload;
-
-    const qrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=" + encodeURIComponent(payload);
-    document.getElementById("qrImg").src = qrUrl;
+    document.getElementById("qrImg").src = "/api/qr?data=" + encodeURIComponent(payload);
   </script>
 </body>
 </html>
