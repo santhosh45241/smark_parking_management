@@ -9,10 +9,12 @@ import com.parking.model.ParkingTicket;
 import com.parking.model.Reservation;
 import com.parking.model.Vehicle;
 import com.parking.model.VehicleType;
+import com.parking.service.AuthenticationService;
 import com.parking.service.ReservationService;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -55,6 +57,7 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
     private final JComboBox<SlotOption> slotBox = new JComboBox<>();
     private final JSpinner arrivalSpinner;
     private final JSpinner departureSpinner;
+    private final JCheckBox requestApprovalBox = new JCheckBox("Submit as Pending Request (Requires Admin Approval)", false);
 
     private final DefaultTableModel model = new DefaultTableModel(
             new Object[]{"ID", "Vehicle No", "Category", "Owner", "Slot", "Arrival", "Departure", "Status"}, 0) {
@@ -125,12 +128,20 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
         addPair(formCard, gc, 3, 0, "Expected Arrival *", arrivalSpinner);
         addPair(formCard, gc, 3, 2, "Expected Departure *", departureSpinner);
 
-        JButton bookBtn = UIHelper.createPrimaryButton("Confirm Reservation");
+        JButton bookBtn = UIHelper.createPrimaryButton("Submit Reservation");
         bookBtn.addActionListener(e -> createReservation());
         gc.gridx = 0; gc.gridy = 4; gc.gridwidth = 4;
-        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        JPanel btnRow = new JPanel(new BorderLayout());
         btnRow.setOpaque(false);
-        btnRow.add(bookBtn);
+        requestApprovalBox.setOpaque(false);
+        boolean isAdmin = AuthenticationService.getCurrentSession() != null
+                && AuthenticationService.getCurrentSession().isAdmin();
+        if (!isAdmin) {
+            requestApprovalBox.setSelected(true);
+            requestApprovalBox.setEnabled(false);
+        }
+        btnRow.add(requestApprovalBox, BorderLayout.WEST);
+        btnRow.add(bookBtn, BorderLayout.EAST);
         formCard.add(btnRow, gc);
 
         // Bottom Reservations Table Card
@@ -140,14 +151,22 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
 
         JPanel actionRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         actionRow.setOpaque(false);
+        JButton approveBtn = UIHelper.createPrimaryButton("Approve Request");
+        JButton rejectBtn = UIHelper.createDangerButton("Reject Request");
         JButton checkInBtn = UIHelper.createPrimaryButton("Check-In Arrival (Convert to Active)");
         JButton modifyBtn = UIHelper.createSecondaryButton("Modify Time (+1h)");
         JButton cancelBtn = UIHelper.createDangerButton("Cancel Reservation");
 
+        approveBtn.setEnabled(isAdmin);
+        rejectBtn.setEnabled(isAdmin);
+        approveBtn.addActionListener(e -> approveSelected());
+        rejectBtn.addActionListener(e -> rejectSelected());
         checkInBtn.addActionListener(e -> checkInSelected());
         modifyBtn.addActionListener(e -> extendSelectedReservation());
         cancelBtn.addActionListener(e -> cancelSelected());
 
+        actionRow.add(approveBtn);
+        actionRow.add(rejectBtn);
         actionRow.add(checkInBtn);
         actionRow.add(modifyBtn);
         actionRow.add(cancelBtn);
@@ -214,11 +233,13 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
         LocalDateTime start = LocalDateTime.ofInstant(((Date) arrivalSpinner.getValue()).toInstant(), ZoneId.systemDefault());
         LocalDateTime end = LocalDateTime.ofInstant(((Date) departureSpinner.getValue()).toInstant(), ZoneId.systemDefault());
 
-        UIHelper.runAsync(this, () -> reservationService.createReservation(v, selectedSlot.slotId(), start, end),
+        boolean pending = requestApprovalBox.isSelected();
+        UIHelper.runAsync(this, () -> reservationService.createReservation(v, selectedSlot.slotId(), start, end, pending),
                 res -> {
-                    UIHelper.showInfo(this, "Reservation Confirmed",
-                            "Reservation #" + res.getReservationId() + " confirmed for "
-                                    + res.getVehicleNumber() + " at slot " + res.getSlotNumber() + ".");
+                    UIHelper.showInfo(this, pending ? "Request Submitted" : "Reservation Confirmed",
+                            (pending ? "Reservation request #" : "Reservation #") + res.getReservationId()
+                                    + (pending ? " sent for Admin approval" : " confirmed")
+                                    + " for " + res.getVehicleNumber() + " (Slot " + res.getSlotNumber() + ").");
                     vehField.setText("");
                     ownerField.setText("");
                     contactField.setText("");
@@ -227,6 +248,38 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
                         onDataChanged.run();
                     }
                 }, err -> UIHelper.showError(this, err));
+    }
+
+    private void approveSelected() {
+        Long id = getSelectedReservationId();
+        if (id == null) return;
+        UIHelper.runAsync(this, () -> {
+            reservationService.approveReservation(id);
+            return null;
+        }, ok -> {
+            UIHelper.showInfo(this, "Approved", "Reservation #" + id + " approved and slot reserved.");
+            refreshData();
+            if (onDataChanged != null) {
+                onDataChanged.run();
+            }
+        }, err -> UIHelper.showError(this, err));
+    }
+
+    private void rejectSelected() {
+        Long id = getSelectedReservationId();
+        if (id == null) return;
+        if (!UIHelper.confirm(this, "Reject Reservation", "Reject reservation request #" + id + "?")) {
+            return;
+        }
+        UIHelper.runAsync(this, () -> {
+            reservationService.rejectReservation(id);
+            return null;
+        }, ok -> {
+            refreshData();
+            if (onDataChanged != null) {
+                onDataChanged.run();
+            }
+        }, err -> UIHelper.showError(this, err));
     }
 
     private Long getSelectedReservationId() {

@@ -176,17 +176,18 @@
 
         <div id="estimateBox" class="estimate">Estimated Fee: &#8377;50.00</div>
 
-        <button type="submit" class="btn btn-primary">Confirm Advance Reservation</button>
+        <button type="submit" class="btn btn-primary">Send Reservation Request to Admin</button>
         <p id="errMsg" class="err"></p>
       </form>
 
       <div id="confirmView" class="confirm-box hidden">
-        <h2 style="margin:0 0 4px;color:var(--emerald-dark);">Reservation Confirmed!</h2>
-        <p style="margin:0;color:var(--muted);font-size:0.86rem;">Show this QR pass at the parking gate upon arrival</p>
+        <h2 id="confirmTitle" style="margin:0 0 4px;color:#b45309;">Request Sent — Pending Admin Approval</h2>
+        <p id="confirmSub" style="margin:0;color:var(--muted);font-size:0.86rem;">Your reservation request has been sent to the Parking Admin for approval.</p>
         <div id="resQrBox" class="qr-box"></div>
         <div id="resMeta" class="meta"></div>
         <div class="btn-stack">
-          <a id="waShareBtn" class="btn btn-primary" target="_blank" rel="noopener">Save / Share Pass on WhatsApp</a>
+          <a id="waShareBtn" class="btn btn-primary" target="_blank" rel="noopener">Forward Request to Admin on WhatsApp</a>
+          <button type="button" id="refreshStatusBtn" class="btn btn-secondary">Refresh Approval Status</button>
           <button type="button" class="btn btn-secondary" onclick="window.print()">Print / Save PDF</button>
           <button type="button" id="bookAnotherBtn" class="btn btn-secondary">Book Another Slot</button>
         </div>
@@ -313,10 +314,12 @@
       const compatTypes = CATEGORIES[vt].slots;
 
       let chosenSlot = slotSelect.value;
+      const isOccupiedOrConfirmed = (sId) => reservations.some((r) =>
+        r.slotId === sId && (r.status === "CONFIRMED" || r.status === "ACTIVE") && r.start < endIso && r.end > startIso
+      );
       if (chosenSlot === "AUTO") {
         const free = slots.find((s) =>
-          s.status !== "DISABLED" && compatTypes.includes(s.type) &&
-          !reservations.some((r) => r.slotId === s.id && r.status === "CONFIRMED" && r.start < endIso && r.end > startIso)
+          s.status !== "DISABLED" && compatTypes.includes(s.type) && !isOccupiedOrConfirmed(s.id)
         );
         if (!free) {
           errMsg.textContent = "No compatible slots available for the selected time window.";
@@ -324,55 +327,115 @@
         }
         chosenSlot = free.id;
       } else {
-        const overlap = reservations.some((r) => r.slotId === chosenSlot && r.status === "CONFIRMED" && r.start < endIso && r.end > startIso);
-        if (overlap) {
-          errMsg.textContent = `Slot ${chosenSlot} already has a reservation in that time window.`;
+        if (isOccupiedOrConfirmed(chosenSlot)) {
+          errMsg.textContent = `Slot ${chosenSlot} already has a confirmed reservation in that time window.`;
           return;
         }
       }
 
       const resId = `RES-${Date.now().toString().slice(-6)}`;
       const estAmt = updateEstimate();
+      const recordObj = {
+        id: Date.now(),
+        resCode: resId,
+        vehicleNumber: veh,
+        vehicleType: vt,
+        ownerName: owner,
+        contactNumber: phone,
+        slotId: chosenSlot,
+        start: startIso,
+        end: endIso,
+        status: "PENDING_APPROVAL",
+        requestedAt: new Date().toISOString()
+      };
 
       if (portal) {
-        const sObj = portal.slots.find((s) => s.id === chosenSlot);
-        if (sObj && sObj.status === "AVAILABLE") sObj.status = "RESERVED";
-        portal.reservations.unshift({
-          id: Date.now(),
-          resCode: resId,
-          vehicleNumber: veh,
-          vehicleType: vt,
-          ownerName: owner,
-          contactNumber: phone,
-          slotId: chosenSlot,
-          start: startIso,
-          end: endIso,
-          status: "CONFIRMED"
+        portal.reservations = Array.isArray(portal.reservations) ? portal.reservations : [];
+        portal.reservations.unshift(recordObj);
+        portal.notifications = Array.isArray(portal.notifications) ? portal.notifications : [];
+        portal.notifications.unshift({
+          id: Date.now() + Math.random(),
+          message: `New Reservation Request ${resId}: ${veh} (${CATEGORIES[vt].label}) requests slot ${chosenSlot} — awaiting Admin approval.`,
+          type: "WARNING",
+          read: false,
+          time: new Date().toISOString()
         });
+        if (portal.notifications.length > 50) portal.notifications.length = 50;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(portal));
       }
 
-      const payload = `SPLMS|RES:${resId}|VEH:${veh}|SLOT:${chosenSlot}`;
+      window.__lastSubmittedRes = { resId, veh, vt, owner, phone, chosenSlot, startDt, endDt, startIso, endIso, estAmt };
+      renderConfirmationView(window.__lastSubmittedRes, "PENDING_APPROVAL");
+    });
+
+    function b64EncodeUnicode(str) {
+      return btoa(unescape(encodeURIComponent(str)));
+    }
+
+    function renderConfirmationView(info, status) {
+      const payload = `SPLMS|RES:${info.resId}|VEH:${info.veh}|SLOT:${info.chosenSlot}|STATUS:${status}`;
       document.getElementById("reserveForm").classList.add("hidden");
       document.getElementById("confirmView").classList.remove("hidden");
+
+      const titleEl = document.getElementById("confirmTitle");
+      const subEl = document.getElementById("confirmSub");
+      if (status === "CONFIRMED") {
+        titleEl.textContent = "Reservation Approved!";
+        titleEl.style.color = "var(--emerald-dark)";
+        subEl.textContent = "Admin approved your request. Show this QR pass at the parking gate upon arrival.";
+      } else if (status === "REJECTED" || status === "CANCELLED") {
+        titleEl.textContent = `Reservation ${status}`;
+        titleEl.style.color = "#dc2626";
+        subEl.textContent = "This reservation request is no longer active. Please submit a new request if needed.";
+      } else {
+        titleEl.textContent = "Request Sent — Pending Admin Approval";
+        titleEl.style.color = "#b45309";
+        subEl.textContent = "Your request has been sent to the Parking Admin. Once approved, your slot will be locked for you.";
+      }
+
       QRCode.toString(payload, { type: "svg", width: 200, margin: 1 }, (err, svg) => {
         if (!err) document.getElementById("resQrBox").innerHTML = svg;
       });
 
       document.getElementById("resMeta").innerHTML = `
-        <div class="row"><span>Reservation ID</span><span>${resId}</span></div>
-        <div class="row"><span>Vehicle No</span><span>${veh}</span></div>
-        <div class="row"><span>Category</span><span>${CATEGORIES[vt].label}</span></div>
-        <div class="row"><span>Assigned Slot</span><span>${chosenSlot}</span></div>
-        <div class="row"><span>Arrival</span><span>${startDt.toLocaleString()}</span></div>
-        <div class="row"><span>Departure</span><span>${endDt.toLocaleString()}</span></div>
-        <div class="row"><span>Estimated Fee</span><span>INR ${estAmt.toFixed(2)}</span></div>
+        <div class="row"><span>Reservation ID</span><span>${info.resId}</span></div>
+        <div class="row"><span>Approval Status</span><span style="color:${status === "CONFIRMED" ? "#059669" : (status === "PENDING_APPROVAL" ? "#b45309" : "#dc2626")};">${status.replace("_", " ")}</span></div>
+        <div class="row"><span>Vehicle No</span><span>${info.veh}</span></div>
+        <div class="row"><span>Category</span><span>${CATEGORIES[info.vt].label}</span></div>
+        <div class="row"><span>Requested Slot</span><span>${info.chosenSlot}</span></div>
+        <div class="row"><span>Arrival</span><span>${info.startDt.toLocaleString()}</span></div>
+        <div class="row"><span>Departure</span><span>${info.endDt.toLocaleString()}</span></div>
+        <div class="row"><span>Estimated Fee</span><span>INR ${info.estAmt.toFixed(2)}</span></div>
       `;
 
-      const msg = `Smart Parking Reservation Confirmed!\nReservation ID: ${resId}\nVehicle: ${veh}\nSlot: ${chosenSlot}\nArrival: ${startDt.toLocaleString()}\nDeparture: ${endDt.toLocaleString()}`;
-      const digits = phone.replace(/[^0-9]/g, "");
-      const waDigits = digits.length === 10 ? "91" + digits : digits;
-      document.getElementById("waShareBtn").href = `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
+      const reqToken = b64EncodeUnicode(JSON.stringify({
+        resCode: info.resId,
+        vehicleNumber: info.veh,
+        vehicleType: info.vt,
+        ownerName: info.owner,
+        contactNumber: info.phone,
+        slotId: info.chosenSlot,
+        start: info.startIso,
+        end: info.endIso
+      }));
+      const approveUrl = `${window.location.origin}/?approve=${encodeURIComponent(reqToken)}`;
+      const msg = status === "CONFIRMED"
+        ? `Smart Parking Reservation Approved!\nReservation ID: ${info.resId}\nVehicle: ${info.veh}\nSlot: ${info.chosenSlot}\nArrival: ${info.startDt.toLocaleString()}`
+        : `New Smart Parking Reservation Request (${info.resId})\nVehicle: ${info.veh} (${CATEGORIES[info.vt].label})\nOwner: ${info.owner} (${info.phone})\nRequested Slot: ${info.chosenSlot}\nArrival: ${info.startDt.toLocaleString()}\nDeparture: ${info.endDt.toLocaleString()}\n\nAdmin Review & Approve Link:\n${approveUrl}`;
+      document.getElementById("waShareBtn").textContent = status === "CONFIRMED"
+        ? "Save / Share Approved Pass on WhatsApp"
+        : "Forward Request to Admin on WhatsApp";
+      document.getElementById("waShareBtn").href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    }
+
+    document.getElementById("refreshStatusBtn").addEventListener("click", () => {
+      if (!window.__lastSubmittedRes) return;
+      const portal = loadPortalState();
+      const match = portal && Array.isArray(portal.reservations)
+        ? portal.reservations.find((r) => r.resCode === window.__lastSubmittedRes.resId)
+        : null;
+      const currentStatus = match ? match.status : "PENDING_APPROVAL";
+      renderConfirmationView(window.__lastSubmittedRes, currentStatus);
     });
 
     document.getElementById("bookAnotherBtn").addEventListener("click", () => {

@@ -78,6 +78,13 @@ public final class DatabaseInitializer {
                     ps.executeUpdate();
                 }
             }
+            if (tableExists(conn, dbName, "reservations")) {
+                try (Statement st = conn.createStatement()) {
+                    st.execute("ALTER TABLE reservations MODIFY COLUMN reservation_status "
+                            + "ENUM('PENDING_APPROVAL','CONFIRMED','ACTIVE','COMPLETED','CANCELLED','REJECTED','EXPIRED') "
+                            + "NOT NULL DEFAULT 'CONFIRMED'");
+                }
+            }
         }
     }
 

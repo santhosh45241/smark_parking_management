@@ -224,14 +224,71 @@
     ["settings", "Settings"]
   ];
 
+  // Capture deep-linked reservation approval token (?approve=<base64>)
+  (() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get("approve");
+      if (q) sessionStorage.setItem("pending_approve_b64", q);
+    } catch (_) {}
+  })();
+
+  function importPendingApprovalFromUrl() {
+    const b64 = sessionStorage.getItem("pending_approve_b64");
+    if (!b64) return null;
+    sessionStorage.removeItem("pending_approve_b64");
+    try {
+      const json = decodeURIComponent(escape(atob(b64)));
+      const req = JSON.parse(json);
+      if (!req || !req.vehicleNumber || !req.slotId) return null;
+      let existing = state.reservations.find((r) =>
+        (req.resCode && r.resCode === req.resCode) ||
+        (r.vehicleNumber === req.vehicleNumber && r.slotId === req.slotId && r.start === req.start && r.status === "PENDING_APPROVAL")
+      );
+      if (!existing) {
+        existing = {
+          id: Date.now(),
+          resCode: req.resCode || `RES-${Date.now().toString().slice(-6)}`,
+          vehicleNumber: req.vehicleNumber,
+          vehicleType: req.vehicleType || "CAR",
+          ownerName: req.ownerName || "Customer",
+          contactNumber: req.contactNumber || "",
+          slotId: req.slotId,
+          start: req.start,
+          end: req.end,
+          status: "PENDING_APPROVAL",
+          requestedAt: new Date().toISOString()
+        };
+        state.reservations.unshift(existing);
+        addNotif(`Incoming reservation request ${existing.resCode} (${existing.vehicleNumber} -> ${existing.slotId}) awaiting Admin approval.`, "WARNING");
+        saveState();
+      }
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      return existing;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function enterApp() {
+    state = loadState();
     document.getElementById("loginView").classList.add("hidden");
     document.getElementById("appView").classList.remove("hidden");
     document.getElementById("topbarMeta").textContent =
       `Signed in as: ${session.displayName}  |  Role: ${session.role}  |  by hpy.sy`;
     applyTheme();
     renderNav();
-    navigate("dashboard");
+    const importedReq = importPendingApprovalFromUrl();
+    if (importedReq && session.role === "ADMIN") {
+      navigate("reservations");
+      openApprovalPrompt(importedReq);
+    } else if (importedReq) {
+      navigate("reservations");
+      alert(`Reservation request ${importedReq.resCode} added as PENDING_APPROVAL. Admin sign-in is required to approve.`);
+    } else {
+      navigate("dashboard");
+    }
   }
 
   function renderNav() {
@@ -809,36 +866,151 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     draw();
   }
 
+  function buildWaPhoneUrl(phone, text) {
+    const d = String(phone || "").replace(/[^0-9]/g, "");
+    const target = d.length === 10 ? `91${d}` : d;
+    return target ? `https://wa.me/${target}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  }
+
+  function approveReservationById(id) {
+    if (session.role !== "ADMIN") {
+      alert("Only Admin can approve reservation requests.");
+      return false;
+    }
+    const r = state.reservations.find((x) => x.id === id);
+    if (!r || r.status !== "PENDING_APPROVAL") return false;
+    const overlap = state.reservations.some((o) =>
+      o.id !== r.id && o.slotId === r.slotId && (o.status === "CONFIRMED" || o.status === "ACTIVE") &&
+      o.start < r.end && o.end > r.start
+    );
+    if (overlap) {
+      alert(`Cannot approve: slot ${r.slotId} already has an overlapping confirmed/active booking.`);
+      return false;
+    }
+    const slot = state.slots.find((s) => s.id === r.slotId);
+    if (!slot || slot.status === "DISABLED") {
+      alert(`Cannot approve: slot ${r.slotId} is disabled or missing.`);
+      return false;
+    }
+    if (slot.status === "AVAILABLE") slot.status = "RESERVED";
+    r.status = "CONFIRMED";
+    r.approvedBy = session.username;
+    r.approvedAt = new Date().toISOString();
+    addAudit("RESERVATION_APPROVE", `Approved reservation ${r.resCode || r.id} for ${r.vehicleNumber} (${r.slotId})`);
+    addNotif(`Reservation ${r.resCode || r.id} (${r.vehicleNumber} -> ${r.slotId}) APPROVED by Admin.`, "INFO");
+    saveState();
+
+    const ticketUrl = `${window.location.origin}/ticket?ticket=${encodeURIComponent(r.resCode || `RES-${r.id}`)}&vehicle=${encodeURIComponent(r.vehicleNumber)}&slot=${encodeURIComponent(r.slotId)}`;
+    const waText = `Smart Parking Reservation APPROVED!\nReservation ID: ${r.resCode || r.id}\nVehicle: ${r.vehicleNumber}\nAssigned Slot: ${r.slotId}\nArrival: ${fmtDateTime(r.start)}\nPass: ${ticketUrl}`;
+    const waHref = buildWaPhoneUrl(r.contactNumber, waText);
+    openModal(`
+      <h3 style="margin-top:0;color:var(--emerald-dark);">Reservation Approved</h3>
+      <p>Slot <strong>${esc(r.slotId)}</strong> is now locked for <strong>${esc(r.vehicleNumber)}</strong>.</p>
+      <div class="btn-row" style="margin-top:12px;">
+        <a class="btn btn-primary" href="${waHref}" target="_blank" rel="noopener">Notify Customer on WhatsApp</a>
+        <button class="btn" id="closeApprModal">Close</button>
+      </div>
+    `);
+    document.getElementById("closeApprModal").addEventListener("click", closeModal);
+    return true;
+  }
+
+  function rejectReservationById(id) {
+    if (session.role !== "ADMIN") {
+      alert("Only Admin can reject reservation requests.");
+      return false;
+    }
+    const r = state.reservations.find((x) => x.id === id);
+    if (!r || r.status !== "PENDING_APPROVAL") return false;
+    r.status = "REJECTED";
+    r.rejectedBy = session.username;
+    addAudit("RESERVATION_REJECT", `Rejected reservation ${r.resCode || r.id} for ${r.vehicleNumber}`);
+    addNotif(`Reservation ${r.resCode || r.id} (${r.vehicleNumber}) REJECTED by Admin.`, "WARNING");
+    saveState();
+    return true;
+  }
+
+  function openApprovalPrompt(r) {
+    openModal(`
+      <h3 style="margin-top:0;">Incoming Reservation Request</h3>
+      <p style="color:var(--muted);margin-top:0;">Review customer request before reserving the slot:</p>
+      <div class="card" style="margin-bottom:12px;padding:12px;">
+        <div><strong>Code:</strong> ${esc(r.resCode || `#${r.id}`)}</div>
+        <div><strong>Vehicle:</strong> ${esc(r.vehicleNumber)} (${esc(r.vehicleType)})</div>
+        <div><strong>Owner:</strong> ${esc(r.ownerName)} ${r.contactNumber ? `(${esc(r.contactNumber)})` : ""}</div>
+        <div><strong>Requested Slot:</strong> ${esc(r.slotId)}</div>
+        <div><strong>Window:</strong> ${esc(fmtDateTime(r.start))} &rarr; ${esc(fmtDateTime(r.end))}</div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="modalApproveBtn">Approve &amp; Reserve Slot</button>
+        <button class="btn btn-danger" id="modalRejectBtn">Reject Request</button>
+        <button class="btn" id="modalDismissBtn">Later</button>
+      </div>
+    `);
+    document.getElementById("modalApproveBtn").addEventListener("click", () => {
+      closeModal();
+      approveReservationById(r.id);
+      navigate("reservations");
+    });
+    document.getElementById("modalRejectBtn").addEventListener("click", () => {
+      closeModal();
+      rejectReservationById(r.id);
+      navigate("reservations");
+    });
+    document.getElementById("modalDismissBtn").addEventListener("click", closeModal);
+  }
+
   function renderReservations(host) {
+    state = loadState();
+    const isAdmin = session.role === "ADMIN";
+    const pendingCount = state.reservations.filter((r) => r.status === "PENDING_APPROVAL").length;
     const reserveUrl = `${window.location.origin}/reserve`;
     host.innerHTML = `
       <div class="page-header">
-        <div><h2>Advance Parking Reservations</h2><p>Book compatible slots in advance, check in arrivals, or cancel reservations</p></div>
+        <div><h2>Advance Parking Reservations</h2><p>Customer requests require Admin approval before locking slots</p></div>
         <button class="btn" id="copyReserveUrlBtn">Copy User Booking Link (/reserve)</button>
       </div>
+      ${pendingCount > 0 ? `<div class="card" style="margin-bottom:14px;border-left:4px solid #d97706;background:rgba(245,158,11,0.12);"><strong>${pendingCount} Pending Reservation Request(s)</strong> awaiting Admin approval.</div>` : ""}
       <form id="resForm" class="card" style="margin-bottom:14px;">
         <div class="two-col">
           <div>
             <div class="form-row"><label>Vehicle No *</label><input id="rVeh" placeholder="TN01AB1234" required /></div>
             <div class="form-row"><label>Category *</label><select id="rType">${Object.entries(CATEGORIES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("")}</select></div>
             <div class="form-row"><label>Owner Name *</label><input id="rOwner" required /></div>
+            <div class="form-row"><label>Contact Mobile</label><input id="rPhone" placeholder="10-digit mobile" /></div>
           </div>
           <div>
             <div class="form-row"><label>Slot *</label><select id="rSlot">${state.slots.filter((s) => s.status === "AVAILABLE").map((s) => `<option value="${s.id}">${s.id} (${s.type})</option>`).join("")}</select></div>
             <div class="form-row"><label>Arrival *</label><input id="rStart" type="datetime-local" value="${toLocalInputValue(new Date(Date.now() + 900000))}" required /></div>
             <div class="form-row"><label>Departure *</label><input id="rEnd" type="datetime-local" value="${toLocalInputValue(new Date(Date.now() + 7200000))}" required /></div>
+            <div class="form-row"><label>Approval Mode</label><label style="display:flex;align-items:center;gap:6px;font-weight:400;"><input id="rPending" type="checkbox" ${isAdmin ? "" : "checked disabled"} /> Submit as Pending Request (Admin Approval)</label></div>
           </div>
         </div>
-        <button type="submit" class="btn btn-primary">Confirm Reservation</button>
+        <button type="submit" class="btn btn-primary">${isAdmin ? "Create Reservation" : "Send Reservation Request to Admin"}</button>
       </form>
       <div class="card">
-        <table><thead><tr><th>ID</th><th>Vehicle</th><th>Slot</th><th>Arrival</th><th>Departure</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-          ${state.reservations.length ? state.reservations.map((r) => `
+        <table><thead><tr><th>Code</th><th>Vehicle</th><th>Owner / Mobile</th><th>Slot</th><th>Arrival</th><th>Departure</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+          ${state.reservations.length ? state.reservations.map((r) => {
+            let actions = "-";
+            if (r.status === "PENDING_APPROVAL") {
+              actions = isAdmin
+                ? `<button class="btn btn-primary" data-approve="${r.id}">Approve</button> <button class="btn btn-danger" data-reject="${r.id}">Reject</button>`
+                : `<span style="color:#d97706;font-weight:600;">Awaiting Admin</span>`;
+            } else if (r.status === "CONFIRMED") {
+              actions = `<button class="btn btn-primary" data-checkin="${r.id}">Check-In</button> <button class="btn" data-wares="${r.id}">WhatsApp</button> <button class="btn btn-danger" data-cancel="${r.id}">Cancel</button>`;
+            }
+            return `
             <tr>
-              <td>#${r.id.toString().slice(-5)}</td><td>${esc(r.vehicleNumber)}</td><td>${esc(r.slotId)}</td>
-              <td>${esc(fmtDateTime(r.start))}</td><td>${esc(fmtDateTime(r.end))}</td><td>${esc(r.status)}</td>
-              <td>${r.status === "CONFIRMED" ? `<button class="btn btn-primary" data-checkin="${r.id}">Check-In</button> <button class="btn btn-danger" data-cancel="${r.id}">Cancel</button>` : "-"}</td>
-            </tr>`).join("") : `<tr><td colspan="7" style="color:var(--muted)">No reservations yet.</td></tr>`}
+              <td>${esc(r.resCode || `#${r.id.toString().slice(-5)}`)}</td>
+              <td>${esc(r.vehicleNumber)}</td>
+              <td>${esc(r.ownerName)}${r.contactNumber ? `<br><small style="color:var(--muted)">${esc(r.contactNumber)}</small>` : ""}</td>
+              <td>${esc(r.slotId)}</td>
+              <td>${esc(fmtDateTime(r.start))}</td>
+              <td>${esc(fmtDateTime(r.end))}</td>
+              <td>${esc(r.status)}</td>
+              <td>${actions}</td>
+            </tr>`;
+          }).join("") : `<tr><td colspan="8" style="color:var(--muted)">No reservations yet.</td></tr>`}
         </tbody></table>
       </div>`;
 
@@ -853,19 +1025,55 @@ TOTAL PAID   : INR ${total.toFixed(2)}
       const start = new Date(document.getElementById("rStart").value).toISOString();
       const end = new Date(document.getElementById("rEnd").value).toISOString();
       if (end <= start) return alert("Departure must be after arrival.");
-      const overlap = state.reservations.some((r) => r.slotId === slotId && r.status === "CONFIRMED" && r.start < end && r.end > start);
+      const overlap = state.reservations.some((r) => r.slotId === slotId && (r.status === "CONFIRMED" || r.status === "ACTIVE") && r.start < end && r.end > start);
       if (overlap) return alert("Slot already has an overlapping reservation.");
-      const slot = state.slots.find((s) => s.id === slotId);
-      if (slot) slot.status = "RESERVED";
+      const pendingOnly = !isAdmin || document.getElementById("rPending").checked;
+      const resCode = `RES-${Date.now().toString().slice(-6)}`;
+      const vehNo = document.getElementById("rVeh").value.trim().toUpperCase();
+      if (!pendingOnly) {
+        const slot = state.slots.find((s) => s.id === slotId);
+        if (slot) slot.status = "RESERVED";
+      }
       state.reservations.unshift({
         id: Date.now(),
-        vehicleNumber: document.getElementById("rVeh").value.trim().toUpperCase(),
+        resCode,
+        vehicleNumber: vehNo,
         vehicleType: document.getElementById("rType").value,
         ownerName: document.getElementById("rOwner").value.trim(),
-        slotId, start, end, status: "CONFIRMED"
+        contactNumber: document.getElementById("rPhone").value.trim(),
+        slotId, start, end,
+        status: pendingOnly ? "PENDING_APPROVAL" : "CONFIRMED"
       });
+      if (pendingOnly) {
+        addNotif(`Reservation request ${resCode} (${vehNo} -> ${slotId}) submitted for Admin approval.`, "WARNING");
+        addAudit("RESERVATION_REQUEST", `Submitted reservation request ${resCode} (${vehNo})`);
+      } else {
+        addAudit("RESERVATION_CREATE", `Created confirmed reservation ${resCode} (${vehNo})`);
+      }
       saveState();
       renderReservations(host);
+    });
+
+    host.querySelectorAll("[data-approve]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (approveReservationById(Number(b.dataset.approve))) renderReservations(host);
+      });
+    });
+
+    host.querySelectorAll("[data-reject]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (rejectReservationById(Number(b.dataset.reject))) renderReservations(host);
+      });
+    });
+
+    host.querySelectorAll("[data-wares]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const r = state.reservations.find((x) => x.id === Number(b.dataset.wares));
+        if (!r) return;
+        const ticketUrl = `${window.location.origin}/ticket?ticket=${encodeURIComponent(r.resCode || `RES-${r.id}`)}&vehicle=${encodeURIComponent(r.vehicleNumber)}&slot=${encodeURIComponent(r.slotId)}`;
+        const txt = `Smart Parking Reservation Confirmed!\nReservation ID: ${r.resCode || r.id}\nVehicle: ${r.vehicleNumber}\nSlot: ${r.slotId}\nArrival: ${fmtDateTime(r.start)}\nPass: ${ticketUrl}`;
+        window.open(buildWaPhoneUrl(r.contactNumber, txt), "_blank", "noopener");
+      });
     });
 
     host.querySelectorAll("[data-cancel]").forEach((b) => {
@@ -895,7 +1103,7 @@ TOTAL PAID   : INR ${total.toFixed(2)}
           vehicleNumber: r.vehicleNumber,
           vehicleType: r.vehicleType,
           ownerName: r.ownerName,
-          contactNumber: "9876543210",
+          contactNumber: r.contactNumber || "9876543210",
           slotId: r.slotId,
           entryTime: new Date().toISOString(),
           exitTime: null,

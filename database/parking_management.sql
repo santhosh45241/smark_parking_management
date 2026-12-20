@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS reservations (
     slot_id BIGINT NOT NULL,
     reservation_start DATETIME NOT NULL,
     reservation_end DATETIME NOT NULL,
-    reservation_status ENUM('CONFIRMED', 'ACTIVE', 'COMPLETED', 'CANCELLED', 'EXPIRED') NOT NULL DEFAULT 'CONFIRMED',
+    reservation_status ENUM('PENDING_APPROVAL', 'CONFIRMED', 'ACTIVE', 'COMPLETED', 'CANCELLED', 'REJECTED', 'EXPIRED') NOT NULL DEFAULT 'CONFIRMED',
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_res_slot_window (slot_id, reservation_status, reservation_start, reservation_end),
     INDEX idx_res_status_start (reservation_status, reservation_start),

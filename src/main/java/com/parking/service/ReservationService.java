@@ -49,6 +49,11 @@ public class ReservationService {
 
     public Reservation createReservation(Vehicle vehicle, long slotId, LocalDateTime start, LocalDateTime end)
             throws SQLException {
+        return createReservation(vehicle, slotId, start, end, false);
+    }
+
+    public Reservation createReservation(Vehicle vehicle, long slotId, LocalDateTime start, LocalDateTime end,
+                                         boolean pendingApproval) throws SQLException {
         if (!ValidationUtil.isValidVehicleNumber(vehicle.getVehicleNumber())) {
             throw new IllegalArgumentException("Invalid vehicle registration number.");
         }
@@ -84,10 +89,10 @@ public class ReservationService {
             reservation.setSlotId(slotId);
             reservation.setReservationStart(start);
             reservation.setReservationEnd(end);
-            reservation.setReservationStatus(ReservationStatus.CONFIRMED);
+            reservation.setReservationStatus(pendingApproval ? ReservationStatus.PENDING_APPROVAL : ReservationStatus.CONFIRMED);
             reservationDAO.insert(conn, reservation);
 
-            if (slot.getSlotStatus() == SlotStatus.AVAILABLE) {
+            if (!pendingApproval && slot.getSlotStatus() == SlotStatus.AVAILABLE) {
                 slotDAO.updateSlotStatus(conn, slotId, SlotStatus.RESERVED);
             }
             reservation.setVehicleNumber(savedVehicle.getVehicleNumber());
@@ -103,12 +108,82 @@ public class ReservationService {
             employeeDAO.insertAuditLog(
                     AuthenticationService.currentEmployeeId(),
                     AuthenticationService.currentActorUsername(),
-                    "RESERVATION_CREATE",
-                    "Reserved slot " + created.getSlotNumber() + " for " + created.getVehicleNumber()
+                    pendingApproval ? "RESERVATION_REQUEST" : "RESERVATION_CREATE",
+                    (pendingApproval ? "Requested" : "Reserved") + " slot " + created.getSlotNumber()
+                            + " for " + created.getVehicleNumber()
             );
+            if (pendingApproval) {
+                notificationDAO.createIfNotDuplicate(
+                        "New reservation request #" + created.getReservationId() + " for "
+                                + created.getVehicleNumber() + " (Slot " + created.getSlotNumber() + ") awaits Admin approval.",
+                        NotificationType.INFO,
+                        "RES_REQ_" + created.getReservationId(),
+                        5
+                );
+            }
         } catch (SQLException ignored) {
         }
         return created;
+    }
+
+    public void approveReservation(long reservationId) throws SQLException {
+        AuthenticationService.requireAdmin();
+        Reservation approved = DatabaseConnection.inTransaction(conn -> {
+            Reservation res = reservationDAO.findById(conn, reservationId)
+                    .orElseThrow(() -> new IllegalArgumentException("Reservation not found."));
+            if (res.getReservationStatus() != ReservationStatus.PENDING_APPROVAL) {
+                throw new IllegalStateException("Only PENDING_APPROVAL reservations can be approved.");
+            }
+            if (reservationDAO.hasOverlappingReservation(conn, res.getSlotId(),
+                    res.getReservationStart(), res.getReservationEnd(), reservationId)) {
+                throw new IllegalStateException("Slot " + res.getSlotNumber()
+                        + " now has an overlapping confirmed reservation.");
+            }
+            ParkingSlot slot = slotDAO.findById(conn, res.getSlotId())
+                    .orElseThrow(() -> new IllegalStateException("Slot not found."));
+            if (slot.getSlotStatus() == SlotStatus.DISABLED) {
+                throw new IllegalStateException("Slot " + slot.getSlotNumber() + " is disabled.");
+            }
+            reservationDAO.updateStatus(conn, reservationId, ReservationStatus.CONFIRMED);
+            if (slot.getSlotStatus() == SlotStatus.AVAILABLE) {
+                slotDAO.updateSlotStatus(conn, res.getSlotId(), SlotStatus.RESERVED);
+            }
+            res.setReservationStatus(ReservationStatus.CONFIRMED);
+            return res;
+        });
+
+        try {
+            employeeDAO.insertAuditLog(
+                    AuthenticationService.currentEmployeeId(),
+                    AuthenticationService.currentActorUsername(),
+                    "RESERVATION_APPROVE",
+                    "Approved reservation #" + reservationId + " for " + approved.getVehicleNumber()
+                            + " (Slot " + approved.getSlotNumber() + ")"
+            );
+        } catch (SQLException ignored) {
+        }
+    }
+
+    public void rejectReservation(long reservationId) throws SQLException {
+        AuthenticationService.requireAdmin();
+        DatabaseConnection.inTransaction(conn -> {
+            Reservation res = reservationDAO.findById(conn, reservationId)
+                    .orElseThrow(() -> new IllegalArgumentException("Reservation not found."));
+            if (res.getReservationStatus() != ReservationStatus.PENDING_APPROVAL) {
+                throw new IllegalStateException("Only PENDING_APPROVAL reservations can be rejected.");
+            }
+            reservationDAO.updateStatus(conn, reservationId, ReservationStatus.REJECTED);
+            return null;
+        });
+        try {
+            employeeDAO.insertAuditLog(
+                    AuthenticationService.currentEmployeeId(),
+                    AuthenticationService.currentActorUsername(),
+                    "RESERVATION_REJECT",
+                    "Rejected reservation #" + reservationId
+            );
+        } catch (SQLException ignored) {
+        }
     }
 
     public void updateReservation(long reservationId, long slotId, LocalDateTime start, LocalDateTime end)
@@ -159,8 +234,9 @@ public class ReservationService {
         DatabaseConnection.inTransaction(conn -> {
             Reservation existing = reservationDAO.findById(conn, reservationId)
                     .orElseThrow(() -> new IllegalArgumentException("Reservation not found."));
-            if (existing.getReservationStatus() != ReservationStatus.CONFIRMED) {
-                throw new IllegalStateException("Only CONFIRMED reservations can be cancelled.");
+            if (existing.getReservationStatus() != ReservationStatus.CONFIRMED
+                    && existing.getReservationStatus() != ReservationStatus.PENDING_APPROVAL) {
+                throw new IllegalStateException("Only CONFIRMED or PENDING_APPROVAL reservations can be cancelled.");
             }
             reservationDAO.updateStatus(conn, reservationId, ReservationStatus.CANCELLED);
             if (!reservationDAO.hasOtherActiveReservationOnSlot(conn, existing.getSlotId(), reservationId)) {

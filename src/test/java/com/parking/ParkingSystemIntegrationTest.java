@@ -303,4 +303,48 @@ class ParkingSystemIntegrationTest {
                 rec.getRecordId(), regTime.plusMinutes(75), PaymentMethod.CASH, false);
         assertEquals(new BigDecimal("100.00"), paid.getAmount());
     }
+
+    @Test
+    @Order(7)
+    void testReservationAdminApprovalWorkflow() throws Exception {
+        // Ensure admin starts cleanly
+        authService.login("admin", "admin123");
+        List<ParkingSlot> availCars = slotDAO.findAvailableByTypes(List.of(SlotType.CAR));
+        assertTrue(availCars.size() >= 2);
+        long slotA = availCars.get(0).getSlotId();
+        long slotB = availCars.get(1).getSlotId();
+
+        // Operator submits a reservation request -> PENDING_APPROVAL, slot stays AVAILABLE
+        authService.login("operator", "operator123");
+        Reservation pendingReq = reservationService.createReservation(
+                Vehicle.create(VehicleType.CAR, "TN07REQ11", "Karthik", "9876501122"),
+                slotA, LocalDateTime.now().plusHours(2), LocalDateTime.now().plusHours(4), true);
+        assertEquals(ReservationStatus.PENDING_APPROVAL, pendingReq.getReservationStatus());
+        assertEquals(SlotStatus.AVAILABLE, slotDAO.findById(slotA).orElseThrow().getSlotStatus());
+
+        // Operator cannot approve or reject
+        assertThrows(SecurityException.class, () -> reservationService.approveReservation(pendingReq.getReservationId()));
+        assertThrows(SecurityException.class, () -> reservationService.rejectReservation(pendingReq.getReservationId()));
+
+        // Admin approves -> CONFIRMED and slot becomes RESERVED
+        authService.login("admin", "admin123");
+        reservationService.approveReservation(pendingReq.getReservationId());
+        Reservation approved = reservationService.listAllReservations().stream()
+                .filter(r -> r.getReservationId() == pendingReq.getReservationId())
+                .findFirst().orElseThrow();
+        assertEquals(ReservationStatus.CONFIRMED, approved.getReservationStatus());
+        assertEquals(SlotStatus.RESERVED, slotDAO.findById(slotA).orElseThrow().getSlotStatus());
+
+        // Admin rejects another pending request -> REJECTED and slot remains AVAILABLE
+        Reservation toReject = reservationService.createReservation(
+                Vehicle.create(VehicleType.CAR, "TN07REJ22", "Priya", "9876502233"),
+                slotB, LocalDateTime.now().plusHours(2), LocalDateTime.now().plusHours(4), true);
+        assertEquals(ReservationStatus.PENDING_APPROVAL, toReject.getReservationStatus());
+        reservationService.rejectReservation(toReject.getReservationId());
+        Reservation afterReject = reservationService.listAllReservations().stream()
+                .filter(r -> r.getReservationId() == toReject.getReservationId())
+                .findFirst().orElseThrow();
+        assertEquals(ReservationStatus.REJECTED, afterReject.getReservationStatus());
+        assertEquals(SlotStatus.AVAILABLE, slotDAO.findById(slotB).orElseThrow().getSlotStatus());
+    }
 }

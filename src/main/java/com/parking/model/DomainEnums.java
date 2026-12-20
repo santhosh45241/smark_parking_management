@@ -83,7 +83,7 @@ public final class DomainEnums {
     }
 
     public enum ReservationStatus {
-        CONFIRMED, ACTIVE, COMPLETED, CANCELLED, EXPIRED
+        PENDING_APPROVAL, CONFIRMED, ACTIVE, COMPLETED, CANCELLED, REJECTED, EXPIRED
     }
 
     public enum ChargingStatus {
