@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const QRCode = require('qrcode');
-const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
 
 const PORT = Number(process.env.WA_BRIDGE_PORT || 3847);
 const IS_VERCEL = Boolean(process.env.VERCEL);
@@ -17,6 +16,8 @@ function findBrowserExecutable() {
     return candidates.find(p => fs.existsSync(p));
 }
 
+const { Client, LocalAuth, MessageMedia } = IS_VERCEL ? {} : require('whatsapp-web.js');
+
 const state = {
     ready: false,
     authenticated: false,
@@ -27,71 +28,74 @@ const state = {
     statusText: 'Starting WhatsApp Web client...'
 };
 
-const executablePath = findBrowserExecutable();
-const puppeteerOpts = {
-    headless: true,
-    args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu'
-    ]
-};
-if (executablePath) {
-    puppeteerOpts.executablePath = executablePath;
+let client = null;
+if (!IS_VERCEL && Client) {
+    const executablePath = findBrowserExecutable();
+    const puppeteerOpts = {
+        headless: true,
+        args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu'
+        ]
+    };
+    if (executablePath) {
+        puppeteerOpts.executablePath = executablePath;
+    }
+
+    client = new Client({
+        authStrategy: new LocalAuth({
+            dataPath: path.join(__dirname, '.wwebjs_auth')
+        }),
+        puppeteer: puppeteerOpts
+    });
+
+    client.on('qr', async (qr) => {
+        state.ready = false;
+        state.authenticated = false;
+        state.qrString = qr;
+        state.statusText = 'Scan this QR code with WhatsApp -> Linked Devices';
+        try {
+            state.qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 1 });
+        } catch (err) {
+            console.error('QR generation failed:', err);
+        }
+    });
+
+    client.on('authenticated', () => {
+        state.authenticated = true;
+        state.qrString = null;
+        state.qrDataUrl = null;
+        state.statusText = 'Authenticated! Finalizing WhatsApp session...';
+    });
+
+    client.on('ready', () => {
+        state.ready = true;
+        state.authenticated = true;
+        state.qrString = null;
+        state.qrDataUrl = null;
+        if (client.info && client.info.wid) {
+            state.phoneNumber = client.info.wid.user || null;
+            state.pushName = client.info.pushname || null;
+        }
+        state.statusText = 'Connected as ' + (state.phoneNumber ? '+' + state.phoneNumber : 'WhatsApp User');
+        console.log('WhatsApp Bridge Ready:', state.statusText);
+    });
+
+    client.on('auth_failure', (msg) => {
+        state.ready = false;
+        state.authenticated = false;
+        state.statusText = 'Authentication failed: ' + msg;
+    });
+
+    client.on('disconnected', (reason) => {
+        state.ready = false;
+        state.authenticated = false;
+        state.phoneNumber = null;
+        state.statusText = 'Disconnected: ' + reason;
+    });
 }
-
-const client = new Client({
-    authStrategy: new LocalAuth({
-        dataPath: path.join(__dirname, '.wwebjs_auth')
-    }),
-    puppeteer: puppeteerOpts
-});
-
-client.on('qr', async (qr) => {
-    state.ready = false;
-    state.authenticated = false;
-    state.qrString = qr;
-    state.statusText = 'Scan this QR code with WhatsApp -> Linked Devices';
-    try {
-        state.qrDataUrl = await QRCode.toDataURL(qr, { width: 280, margin: 1 });
-    } catch (err) {
-        console.error('QR generation failed:', err);
-    }
-});
-
-client.on('authenticated', () => {
-    state.authenticated = true;
-    state.qrString = null;
-    state.qrDataUrl = null;
-    state.statusText = 'Authenticated! Finalizing WhatsApp session...';
-});
-
-client.on('ready', () => {
-    state.ready = true;
-    state.authenticated = true;
-    state.qrString = null;
-    state.qrDataUrl = null;
-    if (client.info && client.info.wid) {
-        state.phoneNumber = client.info.wid.user || null;
-        state.pushName = client.info.pushname || null;
-    }
-    state.statusText = 'Connected as ' + (state.phoneNumber ? '+' + state.phoneNumber : 'WhatsApp User');
-    console.log('WhatsApp Bridge Ready:', state.statusText);
-});
-
-client.on('auth_failure', (msg) => {
-    state.ready = false;
-    state.authenticated = false;
-    state.statusText = 'Authentication failed: ' + msg;
-});
-
-client.on('disconnected', (reason) => {
-    state.ready = false;
-    state.authenticated = false;
-    state.phoneNumber = null;
-    state.statusText = 'Disconnected: ' + reason;
-});
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
@@ -116,6 +120,19 @@ app.get('/ticket', (req, res) => {
     }
     res.status(404).send('Ticket viewer not found');
 });
+
+app.get('/reserve', (req, res) => {
+    const file = path.join(staticPublicDir, 'reserve.html');
+    if (fs.existsSync(file)) {
+        return res.sendFile(file);
+    }
+    res.status(404).send('Reservation page not found');
+});
+
+app.all('/api/health', require('./api/health'));
+app.all('/api/auth', require('./api/auth'));
+app.all('/api/public', require('./api/public'));
+app.all('/api/portal', require('./api/portal'));
 
 app.get('/api/qr', async (req, res) => {
     try {
