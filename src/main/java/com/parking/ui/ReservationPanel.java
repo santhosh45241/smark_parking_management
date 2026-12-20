@@ -89,9 +89,21 @@ public class ReservationPanel extends JPanel implements RefreshablePanel {
         header.add(UIHelper.createPageTitle("Advance Parking Reservations",
                 "Book slots in advance, prevent overlaps, auto-expire overdue bookings, and check in arrivals"), BorderLayout.WEST);
 
+        JPanel topBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        topBtns.setOpaque(false);
+        JButton copyLinkBtn = UIHelper.createSecondaryButton("Copy User Booking Link");
+        copyLinkBtn.addActionListener(e -> {
+            String url = "https://smark-parking-management.vercel.app/reserve";
+            java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                    new java.awt.datatransfer.StringSelection(url), null);
+            UIHelper.showInfo(this, "Booking Link Copied",
+                    "Share this reservation link with customers:\n" + url);
+        });
         JButton expireBtn = UIHelper.createSecondaryButton("Expire Overdue Now");
         expireBtn.addActionListener(e -> runExpiryCheck());
-        header.add(expireBtn, BorderLayout.EAST);
+        topBtns.add(copyLinkBtn);
+        topBtns.add(expireBtn);
+        header.add(topBtns, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
         JPanel split = new JPanel(new BorderLayout(16, 16));

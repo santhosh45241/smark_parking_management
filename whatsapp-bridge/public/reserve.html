@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reserve Parking Slot - Smart Parking</title>
+  <style>
+    :root {
+      --emerald: #10b981;
+      --emerald-dark: #065f46;
+      --emerald-deep: #064e3b;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --text: #1e293b;
+      --muted: #64748b;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 24px 16px;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 560px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(15, 23, 42, 0.1);
+    }
+    .hdr {
+      background: linear-gradient(135deg, var(--emerald-deep), var(--emerald-dark));
+      color: #ffffff;
+      padding: 24px;
+      text-align: center;
+    }
+    .hdr h1 { margin: 0; font-size: 1.35rem; }
+    .hdr p { margin: 6px 0 0; color: #a7f3d0; font-size: 0.86rem; }
+    .body { padding: 22px 24px; }
+    .field { margin-bottom: 13px; }
+    .field label {
+      display: block;
+      font-size: 0.83rem;
+      font-weight: 700;
+      margin-bottom: 5px;
+    }
+    input, select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 0.92rem;
+      font-family: inherit;
+      background: #f8fafc;
+      color: var(--text);
+    }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .estimate {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: var(--emerald-deep);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      margin: 12px 0 16px;
+      font-weight: 600;
+    }
+    .btn {
+      width: 100%;
+      border: none;
+      border-radius: 10px;
+      padding: 12px 16px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-primary { background: var(--emerald); color: #ffffff; }
+    .btn-secondary { background: #e2e8f0; color: var(--text); }
+    .err { color: #ef4444; font-size: 0.84rem; margin: 10px 0 0; font-weight: 600; }
+    .hidden { display: none; }
+    .confirm-box { text-align: center; }
+    .qr-box {
+      display: inline-flex;
+      padding: 14px;
+      border: 2px dashed #cbd5e1;
+      border-radius: 14px;
+      background: #ffffff;
+      margin: 12px 0;
+    }
+    .meta {
+      text-align: left;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 14px;
+      font-size: 0.9rem;
+    }
+    .row { display: flex; justify-content: space-between; padding: 5px 0; gap: 10px; }
+    .row span:first-child { color: var(--muted); font-weight: 600; }
+    .row span:last-child { font-weight: 700; text-align: right; }
+    .btn-stack { display: flex; flex-direction: column; gap: 8px; }
+    @media (max-width: 540px) { .two { grid-template-columns: 1fr; } }
+    @media print {
+      .btn-stack { display: none; }
+      body { background: #ffffff; padding: 0; }
+      .wrap { box-shadow: none; border: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <h1>SMART PARKING RESERVATION</h1>
+      <p>Book your parking slot in advance &bull; by hpy.sy</p>
+    </div>
+
+    <div class="body">
+      <form id="reserveForm">
+        <div class="two">
+          <div class="field">
+            <label>Vehicle Registration No *</label>
+            <input id="vehInput" placeholder="e.g. TN01AB1234" required />
+          </div>
+          <div class="field">
+            <label>Vehicle Category *</label>
+            <select id="typeSelect">
+              <option value="TWO_WHEELER">Two-Wheeler</option>
+              <option value="CAR" selected>Car</option>
+              <option value="BUS">Bus</option>
+              <option value="OTHER">Other Vehicle</option>
+              <option value="ELECTRIC_VEHICLE">Electric Vehicle</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="two">
+          <div class="field">
+            <label>Owner Name *</label>
+            <input id="ownerInput" placeholder="Full name" required />
+          </div>
+          <div class="field">
+            <label>Mobile Number *</label>
+            <input id="phoneInput" placeholder="10-digit e.g. 9876543210" required />
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Preferred Parking Bay</label>
+          <select id="slotSelect"></select>
+        </div>
+
+        <div class="two">
+          <div class="field">
+            <label>Expected Arrival *</label>
+            <input id="startInput" type="datetime-local" required />
+          </div>
+          <div class="field">
+            <label>Expected Departure *</label>
+            <input id="endInput" type="datetime-local" required />
+          </div>
+        </div>
+
+        <div id="estimateBox" class="estimate">Estimated Fee: &#8377;50.00</div>
+
+        <button type="submit" class="btn btn-primary">Confirm Advance Reservation</button>
+        <p id="errMsg" class="err"></p>
+      </form>
+
+      <div id="confirmView" class="confirm-box hidden">
+        <h2 style="margin:0 0 4px;color:var(--emerald-dark);">Reservation Confirmed!</h2>
+        <p style="margin:0;color:var(--muted);font-size:0.86rem;">Show this QR pass at the parking gate upon arrival</p>
+        <div id="resQrBox" class="qr-box"></div>
+        <div id="resMeta" class="meta"></div>
+        <div class="btn-stack">
+          <a id="waShareBtn" class="btn btn-primary" target="_blank" rel="noopener">Save / Share Pass on WhatsApp</a>
+          <button type="button" class="btn btn-secondary" onclick="window.print()">Print / Save PDF</button>
+          <button type="button" id="bookAnotherBtn" class="btn btn-secondary">Book Another Slot</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/qrcode.min.js"></script>
+  <script>
+    const STORAGE_KEY = "splms_web_state_v1";
+    const CATEGORIES = {
+      TWO_WHEELER: { label: "Two-Wheeler", slots: ["TWO_WHEELER"], rate: { mins: 60, first: 10, extra: 5 } },
+      CAR: { label: "Car", slots: ["CAR", "VIP"], rate: { mins: 60, first: 30, extra: 20 } },
+      BUS: { label: "Bus", slots: ["BUS"], rate: { mins: 60, first: 50, extra: 30 } },
+      OTHER: { label: "Other Vehicle", slots: ["CAR", "BUS", "VIP"], rate: { mins: 60, first: 20, extra: 10 } },
+      ELECTRIC_VEHICLE: { label: "Electric Vehicle", slots: ["EV"], rate: { mins: 60, first: 20, extra: 10 } }
+    };
+
+    function defaultSlots() {
+      const list = [];
+      const add = (p, n, t) => { for (let i = 1; i <= n; i++) list.push({ id: `${p}-${String(i).padStart(2, "0")}`, type: t, status: "AVAILABLE" }); };
+      add("TW", 10, "TWO_WHEELER");
+      add("CAR", 12, "CAR");
+      add("BUS", 4, "BUS");
+      add("EV", 6, "EV");
+      add("VIP", 4, "VIP");
+      return list;
+    }
+
+    function loadPortalState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+      return null;
+    }
+
+    function toLocalVal(d) {
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
+    const startInput = document.getElementById("startInput");
+    const endInput = document.getElementById("endInput");
+    const typeSelect = document.getElementById("typeSelect");
+    const slotSelect = document.getElementById("slotSelect");
+    const estimateBox = document.getElementById("estimateBox");
+    const errMsg = document.getElementById("errMsg");
+
+    function initTimes() {
+      const now = new Date();
+      startInput.value = toLocalVal(new Date(now.getTime() + 15 * 60000));
+      endInput.value = toLocalVal(new Date(now.getTime() + 135 * 60000));
+    }
+
+    function populateSlots() {
+      const cat = CATEGORIES[typeSelect.value];
+      const portal = loadPortalState();
+      const slots = (portal && Array.isArray(portal.slots)) ? portal.slots : defaultSlots();
+      const compat = slots.filter((s) => s.status !== "DISABLED" && cat.slots.includes(s.type));
+      slotSelect.innerHTML = `<option value="AUTO">Auto-Assign Best Available Bay</option>` +
+        compat.map((s) => `<option value="${s.id}">${s.id} (${s.type} - ${s.status})</option>`).join("");
+    }
+
+    function updateEstimate() {
+      const vt = typeSelect.value;
+      const portal = loadPortalState();
+      const r = (portal && portal.rates && portal.rates[vt]) ? portal.rates[vt] : CATEGORIES[vt].rate;
+      const start = new Date(startInput.value);
+      const end = new Date(endInput.value);
+      const mins = Math.max(1, Math.round((end - start) / 60000));
+      if (Number.isNaN(mins) || end <= start) {
+        estimateBox.textContent = "Select a valid departure time after arrival.";
+        return 0;
+      }
+      const b = Math.max(1, Number(r.mins) || 60);
+      let amt = Number(r.first);
+      if (mins > b) amt += Math.ceil((mins - b) / b) * Number(r.extra);
+      estimateBox.textContent = `Estimated Parking Fee (${Math.floor(mins / 60)}h ${mins % 60}m): INR ${amt.toFixed(2)} (Rate: INR ${r.first}/${b}m + INR ${r.extra}/${b}m)`;
+      return amt;
+    }
+
+    typeSelect.addEventListener("change", () => { populateSlots(); updateEstimate(); });
+    startInput.addEventListener("change", updateEstimate);
+    endInput.addEventListener("change", updateEstimate);
+
+    initTimes();
+    populateSlots();
+    updateEstimate();
+
+    document.getElementById("reserveForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      errMsg.textContent = "";
+
+      const veh = document.getElementById("vehInput").value.trim().replace(/[\s-]+/g, "").toUpperCase();
+      const vt = typeSelect.value;
+      const owner = document.getElementById("ownerInput").value.trim();
+      const phone = document.getElementById("phoneInput").value.trim().replace(/[\s-]+/g, "");
+      const startDt = new Date(startInput.value);
+      const endDt = new Date(endInput.value);
+
+      if (!/^[A-Z0-9]{5,14}$/.test(veh) || !/[A-Z].*[A-Z]/.test(veh) || !/[0-9].*[0-9]/.test(veh)) {
+        errMsg.textContent = "Enter a valid vehicle registration number (e.g. TN01AB1234).";
+        return;
+      }
+      if (owner.length < 2) {
+        errMsg.textContent = "Please enter owner name.";
+        return;
+      }
+      if (!/^\+?[0-9]{10,12}$/.test(phone)) {
+        errMsg.textContent = "Enter a valid 10-12 digit mobile number.";
+        return;
+      }
+      if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+        errMsg.textContent = "Departure time must be after arrival time.";
+        return;
+      }
+
+      const startIso = startDt.toISOString();
+      const endIso = endDt.toISOString();
+      const portal = loadPortalState();
+      const slots = (portal && Array.isArray(portal.slots)) ? portal.slots : defaultSlots();
+      const reservations = (portal && Array.isArray(portal.reservations)) ? portal.reservations : [];
+      const compatTypes = CATEGORIES[vt].slots;
+
+      let chosenSlot = slotSelect.value;
+      if (chosenSlot === "AUTO") {
+        const free = slots.find((s) =>
+          s.status !== "DISABLED" && compatTypes.includes(s.type) &&
+          !reservations.some((r) => r.slotId === s.id && r.status === "CONFIRMED" && r.start < endIso && r.end > startIso)
+        );
+        if (!free) {
+          errMsg.textContent = "No compatible slots available for the selected time window.";
+          return;
+        }
+        chosenSlot = free.id;
+      } else {
+        const overlap = reservations.some((r) => r.slotId === chosenSlot && r.status === "CONFIRMED" && r.start < endIso && r.end > startIso);
+        if (overlap) {
+          errMsg.textContent = `Slot ${chosenSlot} already has a reservation in that time window.`;
+          return;
+        }
+      }
+
+      const resId = `RES-${Date.now().toString().slice(-6)}`;
+      const estAmt = updateEstimate();
+
+      if (portal) {
+        const sObj = portal.slots.find((s) => s.id === chosenSlot);
+        if (sObj && sObj.status === "AVAILABLE") sObj.status = "RESERVED";
+        portal.reservations.unshift({
+          id: Date.now(),
+          resCode: resId,
+          vehicleNumber: veh,
+          vehicleType: vt,
+          ownerName: owner,
+          contactNumber: phone,
+          slotId: chosenSlot,
+          start: startIso,
+          end: endIso,
+          status: "CONFIRMED"
+        });
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(portal));
+      }
+
+      const payload = `SPLMS|RES:${resId}|VEH:${veh}|SLOT:${chosenSlot}`;
+      document.getElementById("reserveForm").classList.add("hidden");
+      document.getElementById("confirmView").classList.remove("hidden");
+      QRCode.toString(payload, { type: "svg", width: 200, margin: 1 }, (err, svg) => {
+        if (!err) document.getElementById("resQrBox").innerHTML = svg;
+      });
+
+      document.getElementById("resMeta").innerHTML = `
+        <div class="row"><span>Reservation ID</span><span>${resId}</span></div>
+        <div class="row"><span>Vehicle No</span><span>${veh}</span></div>
+        <div class="row"><span>Category</span><span>${CATEGORIES[vt].label}</span></div>
+        <div class="row"><span>Assigned Slot</span><span>${chosenSlot}</span></div>
+        <div class="row"><span>Arrival</span><span>${startDt.toLocaleString()}</span></div>
+        <div class="row"><span>Departure</span><span>${endDt.toLocaleString()}</span></div>
+        <div class="row"><span>Estimated Fee</span><span>INR ${estAmt.toFixed(2)}</span></div>
+      `;
+
+      const msg = `Smart Parking Reservation Confirmed!\nReservation ID: ${resId}\nVehicle: ${veh}\nSlot: ${chosenSlot}\nArrival: ${startDt.toLocaleString()}\nDeparture: ${endDt.toLocaleString()}`;
+      const digits = phone.replace(/[^0-9]/g, "");
+      const waDigits = digits.length === 10 ? "91" + digits : digits;
+      document.getElementById("waShareBtn").href = `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
+    });
+
+    document.getElementById("bookAnotherBtn").addEventListener("click", () => {
+      document.getElementById("confirmView").classList.add("hidden");
+      document.getElementById("reserveForm").classList.remove("hidden");
+      document.getElementById("reserveForm").reset();
+      initTimes();
+      populateSlots();
+      updateEstimate();
+    });
+  </script>
+</body>
+</html>

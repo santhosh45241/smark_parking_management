@@ -810,8 +810,12 @@ TOTAL PAID   : INR ${total.toFixed(2)}
   }
 
   function renderReservations(host) {
+    const reserveUrl = `${window.location.origin}/reserve`;
     host.innerHTML = `
-      <div class="page-header"><div><h2>Advance Parking Reservations</h2><p>Book compatible slots in advance, check in arrivals, or cancel reservations</p></div></div>
+      <div class="page-header">
+        <div><h2>Advance Parking Reservations</h2><p>Book compatible slots in advance, check in arrivals, or cancel reservations</p></div>
+        <button class="btn" id="copyReserveUrlBtn">Copy User Booking Link (/reserve)</button>
+      </div>
       <form id="resForm" class="card" style="margin-bottom:14px;">
         <div class="two-col">
           <div>
@@ -837,6 +841,11 @@ TOTAL PAID   : INR ${total.toFixed(2)}
             </tr>`).join("") : `<tr><td colspan="7" style="color:var(--muted)">No reservations yet.</td></tr>`}
         </tbody></table>
       </div>`;
+
+    document.getElementById("copyReserveUrlBtn").addEventListener("click", () => {
+      navigator.clipboard.writeText(reserveUrl);
+      alert("Customer Reservation Booking Link copied:\n" + reserveUrl);
+    });
 
     document.getElementById("resForm").addEventListener("submit", (e) => {
       e.preventDefault();
