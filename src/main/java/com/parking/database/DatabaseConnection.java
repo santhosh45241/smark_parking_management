@@ -113,8 +113,16 @@ public final class DatabaseConnection {
     }
 
     public static String getJdbcParams() {
-        return getProperties().getProperty("db.params",
-                "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata&createDatabaseIfNotExist=true");
+        String configured = getProperties().getProperty("db.params");
+        if (configured != null && !configured.isBlank()) {
+            String host = getHost();
+            boolean isRemote = !"localhost".equalsIgnoreCase(host) && !"127.0.0.1".equals(host);
+            if (isRemote && configured.contains("useSSL=false") && !Boolean.getBoolean("parking.db.forceNoSsl")) {
+                return "useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata";
+            }
+            return configured;
+        }
+        return "useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata&createDatabaseIfNotExist=true";
     }
 
     public static String getJdbcUrl() {

@@ -68,9 +68,70 @@
 
   let state = loadState();
   let session = null;
+  let authToken = null;
+  let dbStatus = { configured: false, connected: false, mode: "DEMO_LOCAL" };
   let activePage = "dashboard";
   let lastEntryTicket = null;
   let selectedExitId = null;
+
+  async function initDbHealth() {
+    try {
+      const r = await fetch("/api/health", { cache: "no-store" });
+      if (r.ok) {
+        dbStatus = await r.json();
+      } else {
+        dbStatus = { configured: true, connected: false, mode: "ERROR" };
+      }
+    } catch (_) {
+      dbStatus = { configured: false, connected: false, mode: "DEMO_LOCAL" };
+    }
+    const hint = document.querySelector(".login-hint");
+    if (hint) {
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        hint.innerHTML = `<span style="color:#059669;font-weight:700;">Cloud MySQL Connected</span> &bull; Admin: <b>admin</b> / <b>admin123</b> &bull; Operator: <b>operator</b> / <b>operator123</b>`;
+      } else if (dbStatus.mode === "ERROR") {
+        hint.innerHTML = `<span style="color:#dc2626;font-weight:700;">Cloud MySQL Error:</span> ${esc(dbStatus.error || "Check Vercel env vars")}`;
+      }
+    }
+  }
+  initDbHealth();
+
+  function mergeServerSnapshot(srv) {
+    if (!srv) return;
+    state = {
+      ...defaultState(),
+      ...srv,
+      darkMode: Boolean(state.darkMode)
+    };
+    saveState();
+  }
+
+  async function syncPortalFromServer() {
+    if (dbStatus.mode !== "CLOUD_MYSQL" || !authToken) return false;
+    const r = await fetch("/api/portal", {
+      headers: { Authorization: `Bearer ${authToken}` },
+      cache: "no-store"
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Failed to load database state");
+    mergeServerSnapshot(data);
+    return true;
+  }
+
+  async function apiAction(action, payload = {}) {
+    const r = await fetch("/api/portal", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ action, payload })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Database operation failed");
+    if (data.state) mergeServerSnapshot(data.state);
+    return data.result || {};
+  }
 
   function loadState() {
     try {
@@ -169,17 +230,43 @@
   });
 
   // Auth
-  document.getElementById("loginForm").addEventListener("submit", (e) => {
+  document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const u = document.getElementById("loginUser").value.trim();
     const p = document.getElementById("loginPass").value;
     const errEl = document.getElementById("loginErr");
+    errEl.textContent = "";
+
+    if (dbStatus.mode === "CLOUD_MYSQL") {
+      try {
+        const res = await fetch("/api/auth", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: u, password: p })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errEl.textContent = data.error || "Login failed.";
+          return;
+        }
+        authToken = data.token;
+        session = data.user;
+        await syncPortalFromServer();
+        await enterApp();
+        return;
+      } catch (err) {
+        errEl.textContent = err.message || "Authentication error.";
+        return;
+      }
+    }
+
     if ((u === "admin" && p === "admin123") || (u === "operator" && p === "operator123")) {
       const emp = state.employees.find((x) => x.username === u);
       if (emp && emp.status !== "ACTIVE") {
         errEl.textContent = "Account is deactivated.";
         return;
       }
+      authToken = null;
       session = {
         username: u,
         displayName: u === "admin" ? "Administrator (admin)" : "System Operator (operator)",
@@ -188,7 +275,7 @@
       errEl.textContent = "";
       addAudit("LOGIN", `Signed in as ${session.role}`);
       saveState();
-      enterApp();
+      await enterApp();
     } else {
       errEl.textContent = "Invalid username or password. Try admin/admin123 or operator/operator123.";
     }
@@ -199,6 +286,7 @@
     addAudit("LOGOUT", "User signed out");
     saveState();
     session = null;
+    authToken = null;
     document.getElementById("appView").classList.add("hidden");
     document.getElementById("loginView").classList.remove("hidden");
   });
@@ -232,7 +320,32 @@
     } catch (_) {}
   })();
 
-  function importPendingApprovalFromUrl() {
+  async function enterApp() {
+    if (dbStatus.mode === "CLOUD_MYSQL") {
+      try { await syncPortalFromServer(); } catch (_) {}
+    } else {
+      state = loadState();
+    }
+    document.getElementById("loginView").classList.add("hidden");
+    document.getElementById("appView").classList.remove("hidden");
+    const dbBadge = dbStatus.mode === "CLOUD_MYSQL" ? "DB: Cloud MySQL" : "DB: Local Demo";
+    document.getElementById("topbarMeta").textContent =
+      `Signed in as: ${session.displayName}  |  Role: ${session.role}  |  ${dbBadge}  |  by hpy.sy`;
+    applyTheme();
+    renderNav();
+    const importedReq = await importPendingApprovalFromUrlAsync();
+    if (importedReq && session.role === "ADMIN") {
+      navigate("reservations");
+      openApprovalPrompt(importedReq);
+    } else if (importedReq) {
+      navigate("reservations");
+      alert(`Reservation request ${importedReq.resCode} added as PENDING_APPROVAL. Admin sign-in is required to approve.`);
+    } else {
+      navigate("dashboard");
+    }
+  }
+
+  async function importPendingApprovalFromUrlAsync() {
     const b64 = sessionStorage.getItem("pending_approve_b64");
     if (!b64) return null;
     sessionStorage.removeItem("pending_approve_b64");
@@ -240,6 +353,27 @@
       const json = decodeURIComponent(escape(atob(b64)));
       const req = JSON.parse(json);
       if (!req || !req.vehicleNumber || !req.slotId) return null;
+      if (window.history && window.history.replaceState) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        let existing = state.reservations.find((r) =>
+          (req.resCode && r.resCode === req.resCode) ||
+          (r.vehicleNumber === req.vehicleNumber && r.slotId === req.slotId && r.status === "PENDING_APPROVAL")
+        );
+        if (existing) return existing;
+        const created = await apiAction("resCreate", {
+          vehicleNumber: req.vehicleNumber,
+          vehicleType: req.vehicleType || "CAR",
+          ownerName: req.ownerName || "Customer",
+          contactNumber: req.contactNumber || "9876543210",
+          slotId: req.slotId,
+          start: req.start,
+          end: req.end,
+          pendingOnly: true
+        });
+        return state.reservations.find((r) => r.id === created.reservationId || r.resCode === created.resCode) || null;
+      }
       let existing = state.reservations.find((r) =>
         (req.resCode && r.resCode === req.resCode) ||
         (r.vehicleNumber === req.vehicleNumber && r.slotId === req.slotId && r.start === req.start && r.status === "PENDING_APPROVAL")
@@ -262,32 +396,9 @@
         addNotif(`Incoming reservation request ${existing.resCode} (${existing.vehicleNumber} -> ${existing.slotId}) awaiting Admin approval.`, "WARNING");
         saveState();
       }
-      if (window.history && window.history.replaceState) {
-        window.history.replaceState({}, document.title, window.location.pathname);
-      }
       return existing;
     } catch (_) {
       return null;
-    }
-  }
-
-  function enterApp() {
-    state = loadState();
-    document.getElementById("loginView").classList.add("hidden");
-    document.getElementById("appView").classList.remove("hidden");
-    document.getElementById("topbarMeta").textContent =
-      `Signed in as: ${session.displayName}  |  Role: ${session.role}  |  by hpy.sy`;
-    applyTheme();
-    renderNav();
-    const importedReq = importPendingApprovalFromUrl();
-    if (importedReq && session.role === "ADMIN") {
-      navigate("reservations");
-      openApprovalPrompt(importedReq);
-    } else if (importedReq) {
-      navigate("reservations");
-      alert(`Reservation request ${importedReq.resCode} added as PENDING_APPROVAL. Admin sign-in is required to approve.`);
-    } else {
-      navigate("dashboard");
     }
   }
 
@@ -411,8 +522,20 @@
           </tbody></table>
         </div>
       </div>`;
-    document.getElementById("dashRefresh").addEventListener("click", () => renderDashboard(host));
-    document.getElementById("markAlertsRead").addEventListener("click", () => {
+    document.getElementById("dashRefresh").addEventListener("click", async () => {
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try { await syncPortalFromServer(); } catch (err) { alert(err.message); }
+      }
+      renderDashboard(host);
+    });
+    document.getElementById("markAlertsRead").addEventListener("click", async () => {
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          await apiAction("notifReadAll");
+          renderDashboard(host);
+        } catch (err) { alert(err.message); }
+        return;
+      }
       state.notifications.forEach((n) => { n.read = true; });
       saveState();
       renderDashboard(host);
@@ -474,7 +597,7 @@
 
     if (lastEntryTicket) showEntryTicketPreview(lastEntryTicket);
 
-    document.getElementById("entryForm").addEventListener("submit", (e) => {
+    document.getElementById("entryForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const veh = document.getElementById("eVeh").value.trim().replace(/[\s-]+/g, "").toUpperCase();
       const vt = typeSel.value;
@@ -491,60 +614,86 @@
       if (!/^\+?[0-9]{10,12}$/.test(phone)) {
         return alert("Enter a valid 10-12 digit mobile number.");
       }
-      if (state.records.some((r) => r.status === "ACTIVE" && r.vehicleNumber === veh)) {
-        return alert(`Vehicle ${veh} is already parked inside the facility.`);
-      }
-      const compat = CATEGORIES[vt].slots;
-      const slot = state.slots.find((s) => s.status === "AVAILABLE" && compat.includes(s.type));
-      if (!slot) {
-        return alert(`Parking is full for ${CATEGORIES[vt].label}.`);
-      }
 
-      slot.status = "OCCUPIED";
-      const ticketId = `TKT-${Date.now().toString().slice(-8)}`;
-      const record = {
-        id: Date.now(),
-        ticketId,
-        vehicleNumber: veh,
-        vehicleType: vt,
-        ownerName: owner,
-        contactNumber: phone,
-        slotId: slot.id,
-        entryTime: entryIso,
-        exitTime: null,
-        durationMinutes: 0,
-        rateBlockMinutes: mins,
-        firstRate: first,
-        extraRate: extra,
-        fee: 0,
-        lostTicket: false,
-        lostFee: 0,
-        status: "ACTIVE"
-      };
-      state.records.unshift(record);
-      if (vt === "ELECTRIC_VEHICLE" && slot.ev) {
-        state.evSessions.unshift({
+      let record = null;
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          const res = await apiAction("entry", {
+            vehicleNumber: veh,
+            vehicleType: vt,
+            ownerName: owner,
+            contactNumber: phone,
+            entryTime: entryIso,
+            rateBlockMinutes: mins,
+            firstRate: first,
+            extraRate: extra,
+            slotMode: "AUTO"
+          });
+          record = state.records.find((r) => r.ticketId === res.ticketId) || state.records[0];
+        } catch (err) {
+          return alert(err.message);
+        }
+      } else {
+        if (state.records.some((r) => r.status === "ACTIVE" && r.vehicleNumber === veh)) {
+          return alert(`Vehicle ${veh} is already parked inside the facility.`);
+        }
+        const compat = CATEGORIES[vt].slots;
+        const slot = state.slots.find((s) => s.status === "AVAILABLE" && compat.includes(s.type));
+        if (!slot) {
+          return alert(`Parking is full for ${CATEGORIES[vt].label}.`);
+        }
+        slot.status = "OCCUPIED";
+        const ticketId = `TKT-${Date.now().toString().slice(-8)}`;
+        record = {
           id: Date.now(),
+          ticketId,
           vehicleNumber: veh,
+          vehicleType: vt,
+          ownerName: owner,
+          contactNumber: phone,
           slotId: slot.id,
-          start: entryIso,
-          end: null,
-          kwh: 0,
+          entryTime: entryIso,
+          exitTime: null,
+          durationMinutes: 0,
+          rateBlockMinutes: mins,
+          firstRate: first,
+          extraRate: extra,
           fee: 0,
-          status: "CHARGING"
-        });
+          lostTicket: false,
+          lostFee: 0,
+          status: "ACTIVE"
+        };
+        state.records.unshift(record);
+        if (vt === "ELECTRIC_VEHICLE" && slot.ev) {
+          state.evSessions.unshift({
+            id: Date.now(),
+            vehicleNumber: veh,
+            slotId: slot.id,
+            start: entryIso,
+            end: null,
+            kwh: 0,
+            fee: 0,
+            status: "CHARGING"
+          });
+        }
       }
 
-      const qrLink = `${state.settings.qrPortalUrl}?ticket=${encodeURIComponent(ticketId)}&vehicle=${encodeURIComponent(veh)}&slot=${encodeURIComponent(slot.id)}`;
-      const greeting = `Hello ${owner}! Welcome to Smart City Automated Parking.\nYour vehicle (${veh}) is checked in at Slot ${slot.id}.\nTicket: ${ticketId}\nOnline QR Ticket: ${qrLink}`;
+      const ticketId = record.ticketId;
+      const slotId = record.slotId;
+      const qrLink = `${state.settings.qrPortalUrl}?ticket=${encodeURIComponent(ticketId)}&vehicle=${encodeURIComponent(veh)}&slot=${encodeURIComponent(slotId)}`;
+      const greeting = `Hello ${owner}! Welcome to Smart City Automated Parking.\nYour vehicle (${veh}) is checked in at Slot ${slotId}.\nTicket: ${ticketId}\nOnline QR Ticket: ${qrLink}`;
       const digits = phone.replace(/[^0-9]/g, "");
       const waDigits = digits.length === 10 ? "91" + digits : digits;
       const waUri = `https://wa.me/${waDigits}?text=${encodeURIComponent(greeting)}`;
 
-      state.messages.unshift({ id: Date.now(), vehicleNumber: veh, mobile: phone, ticketId, channel: "WHATSAPP_WEB", link: qrLink, time: new Date().toISOString() });
-      addAudit("VEHICLE_ENTRY", `Registered ${veh} at ${slot.id} (${ticketId})`);
-      evaluateAlerts();
-      saveState();
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        apiAction("waLog", { vehicleNumber: veh, mobileNumber: phone, ticketId, greetingMessage: greeting, qrLink, channel: "WHATSAPP_WEB", status: "READY" }).catch(() => {});
+      } else {
+        state.messages.unshift({ id: Date.now(), vehicleNumber: veh, mobile: phone, ticketId, channel: "WHATSAPP_WEB", link: qrLink, time: new Date().toISOString() });
+        addAudit("VEHICLE_ENTRY", `Registered ${veh} at ${slotId} (${ticketId})`);
+        evaluateAlerts();
+        saveState();
+      }
 
       lastEntryTicket = { record, qrLink, waUri, greeting };
       showEntryTicketPreview(lastEntryTicket);
@@ -556,7 +705,7 @@
       if (document.getElementById("eAutoWa").checked) {
         openModal(`
           <h3 style="margin-top:0;">Vehicle Checked In &amp; Online QR Ready</h3>
-          <p><b>${esc(veh)}</b> assigned to <b>${esc(slot.id)}</b> (${esc(ticketId)})</p>
+          <p><b>${esc(veh)}</b> assigned to <b>${esc(slotId)}</b> (${esc(ticketId)})</p>
           <textarea rows="5" readonly style="margin-bottom:12px;">${esc(greeting)}</textarea>
           <div class="btn-row" style="justify-content:flex-end;">
             <a class="btn btn-primary" href="${waUri}" target="_blank" rel="noopener">Send via WhatsApp</a>
@@ -670,14 +819,18 @@
     calc();
 
     document.getElementById("xSendUpiBtn").addEventListener("click", () => {
-      const { exitDt, mins, total } = calc();
+      const { mins, total } = calc();
       const upiLink = `upi://pay?pa=${encodeURIComponent(state.settings.upiVpa)}&pn=${encodeURIComponent(state.settings.upiPayee)}&am=${total.toFixed(2)}&cu=INR&tn=${encodeURIComponent("Parking " + rec.vehicleNumber + " " + rec.ticketId)}`;
       const msg = `Hello ${rec.ownerName}!\nExit Summary for ${rec.vehicleNumber} (Slot ${rec.slotId}):\nDuration: ${formatDuration(mins)}\nTotal Due: INR ${total.toFixed(2)}\nPay via UPI (${state.settings.upiVpa}): ${upiLink}`;
       const digits = rec.contactNumber.replace(/[^0-9]/g, "");
       const waDigits = digits.length === 10 ? "91" + digits : digits;
       const waUri = `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
-      state.messages.unshift({ id: Date.now(), vehicleNumber: rec.vehicleNumber, mobile: rec.contactNumber, ticketId: "EXIT-" + rec.ticketId, channel: "UPI_WHATSAPP", link: upiLink, time: new Date().toISOString() });
-      saveState();
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        apiAction("waLog", { vehicleNumber: rec.vehicleNumber, mobileNumber: rec.contactNumber, ticketId: "EXIT-" + rec.ticketId, greetingMessage: msg, qrLink: upiLink, channel: "UPI_WHATSAPP", status: "READY" }).catch(() => {});
+      } else {
+        state.messages.unshift({ id: Date.now(), vehicleNumber: rec.vehicleNumber, mobile: rec.contactNumber, ticketId: "EXIT-" + rec.ticketId, channel: "UPI_WHATSAPP", link: upiLink, time: new Date().toISOString() });
+        saveState();
+      }
       openModal(`
         <h3 style="margin-top:0;">UPI Payment Link &amp; QR (${esc(rec.vehicleNumber)})</h3>
         <div style="text-align:center;margin:10px 0;">
@@ -695,51 +848,72 @@
       renderQrInto(document.getElementById("modalUpiQr"), upiLink, 200);
     });
 
-    document.getElementById("xConfirmBtn").addEventListener("click", () => {
+    document.getElementById("xConfirmBtn").addEventListener("click", async () => {
       const { exitDt, mins, total, evFee } = calc();
       if (exitDt < new Date(rec.entryTime)) return alert("Exit time cannot be earlier than entry time.");
       const method = document.getElementById("xMethod").value;
-      rec.exitTime = exitDt.toISOString();
-      rec.durationMinutes = mins;
-      rec.fee = total;
-      rec.status = "COMPLETED";
-      const slot = state.slots.find((s) => s.id === rec.slotId);
-      if (slot) slot.status = "AVAILABLE";
-      const evS = state.evSessions.find((s) => s.status === "CHARGING" && s.vehicleNumber === rec.vehicleNumber);
-      if (evS) {
-        evS.end = rec.exitTime;
-        evS.kwh = Number(((mins / 60) * 7.2).toFixed(2));
-        evS.fee = evFee;
-        evS.status = "COMPLETED";
+      let receiptNo;
+      let finalTotal = total;
+
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          const res = await apiAction("exit", {
+            recordId: rec.id,
+            exitTime: exitDt.toISOString(),
+            paymentMethod: method,
+            lostTicket: Boolean(rec.lostTicket),
+            lostTicketFee: rec.lostFee || state.settings.lostTicketFee
+          });
+          receiptNo = res.receiptNumber;
+          finalTotal = Number(res.amount || total);
+          selectedExitId = null;
+        } catch (err) {
+          return alert(err.message);
+        }
+      } else {
+        rec.exitTime = exitDt.toISOString();
+        rec.durationMinutes = mins;
+        rec.fee = total;
+        rec.status = "COMPLETED";
+        const slot = state.slots.find((s) => s.id === rec.slotId);
+        if (slot) slot.status = "AVAILABLE";
+        const evS = state.evSessions.find((s) => s.status === "CHARGING" && s.vehicleNumber === rec.vehicleNumber);
+        if (evS) {
+          evS.end = rec.exitTime;
+          evS.kwh = Number(((mins / 60) * 7.2).toFixed(2));
+          evS.fee = evFee;
+          evS.status = "COMPLETED";
+        }
+        receiptNo = `RCP-${Date.now().toString().slice(-8)}`;
+        const receipt = {
+          id: Date.now(),
+          receiptNo,
+          recordId: rec.id,
+          vehicleNumber: rec.vehicleNumber,
+          slotId: rec.slotId,
+          amount: total,
+          method,
+          status: "SUCCESS",
+          time: rec.exitTime,
+          durationMinutes: mins
+        };
+        state.payments.unshift(receipt);
+        addAudit("VEHICLE_EXIT", `Exit ${rec.vehicleNumber}, Receipt ${receiptNo}, INR ${total.toFixed(2)}`);
+        selectedExitId = null;
+        saveState();
       }
-      const receipt = {
-        id: Date.now(),
-        receiptNo: `RCP-${Date.now().toString().slice(-8)}`,
-        recordId: rec.id,
-        vehicleNumber: rec.vehicleNumber,
-        slotId: rec.slotId,
-        amount: total,
-        method,
-        status: "SUCCESS",
-        time: rec.exitTime,
-        durationMinutes: mins
-      };
-      state.payments.unshift(receipt);
-      addAudit("VEHICLE_EXIT", `Exit ${rec.vehicleNumber}, Receipt ${receipt.receiptNo}, INR ${total.toFixed(2)}`);
-      selectedExitId = null;
-      saveState();
       renderExit(host);
       openModal(`
         <h3 style="margin-top:0;">Official Parking Receipt</h3>
         <pre style="background:var(--bg);padding:12px;border-radius:10px;border:1px solid var(--border);font-size:0.84rem;white-space:pre-wrap;">
 SMART PARKING LOT MANAGEMENT SYSTEM
-Receipt No   : ${esc(receipt.receiptNo)}
-Vehicle No   : ${esc(receipt.vehicleNumber)}
-Parking Slot : ${esc(receipt.slotId)}
+Receipt No   : ${esc(receiptNo)}
+Vehicle No   : ${esc(rec.vehicleNumber)}
+Parking Slot : ${esc(rec.slotId)}
 Duration     : ${formatDuration(mins)}
 Method       : ${esc(method)} (Demo)
 Status       : SUCCESS
-TOTAL PAID   : INR ${total.toFixed(2)}
+TOTAL PAID   : INR ${finalTotal.toFixed(2)}
         </pre>
         <div class="btn-row" style="justify-content:flex-end;">
           <button class="btn btn-primary" onclick="window.print()">Print Receipt</button>
@@ -763,11 +937,22 @@ TOTAL PAID   : INR ${total.toFixed(2)}
         </div>
       </form>
     `);
-    document.getElementById("lostForm").addEventListener("submit", (e) => {
+    document.getElementById("lostForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const veh = document.getElementById("lVeh").value.trim().replace(/[\s-]+/g, "").toUpperCase();
       const owner = document.getElementById("lOwner").value.trim();
       const phone = document.getElementById("lPhone").value.trim().replace(/[\s-]+/g, "");
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          const res = await apiAction("lostTicket", { vehicleNumber: veh, ownerName: owner, contactNumber: phone });
+          closeModal();
+          selectedExitId = res.recordId;
+          renderExit(host);
+        } catch (err) {
+          alert(err.message);
+        }
+        return;
+      }
       const rec = state.records.find((r) => r.status === "ACTIVE" && r.vehicleNumber === veh);
       if (!rec) return alert("No active vehicle found for " + veh);
       if (rec.ownerName.toLowerCase() !== owner.toLowerCase() || rec.contactNumber !== phone) {
@@ -839,7 +1024,15 @@ TOTAL PAID   : INR ${total.toFixed(2)}
           `);
           const tog = document.getElementById("togSlot");
           if (tog) {
-            tog.addEventListener("click", () => {
+            tog.addEventListener("click", async () => {
+              if (dbStatus.mode === "CLOUD_MYSQL") {
+                try {
+                  await apiAction("slotStatus", { slotId: s.id });
+                  closeModal();
+                  draw();
+                } catch (err) { alert(err.message); }
+                return;
+              }
               s.status = s.status === "AVAILABLE" ? "DISABLED" : "AVAILABLE";
               saveState();
               closeModal();
@@ -853,11 +1046,18 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     document.getElementById("slotSearch").addEventListener("input", draw);
     document.getElementById("slotCat").addEventListener("change", draw);
     if (document.getElementById("addSlotBtn")) {
-      document.getElementById("addSlotBtn").addEventListener("click", () => {
+      document.getElementById("addSlotBtn").addEventListener("click", async () => {
         const num = prompt("Enter new Slot ID (e.g. CAR-13):")?.trim().toUpperCase();
         if (!num) return;
-        if (state.slots.some((s) => s.id === num)) return alert("Slot already exists.");
         const type = num.startsWith("EV") ? "EV" : num.startsWith("BUS") ? "BUS" : num.startsWith("TW") ? "TWO_WHEELER" : num.startsWith("VIP") ? "VIP" : "CAR";
+        if (dbStatus.mode === "CLOUD_MYSQL") {
+          try {
+            await apiAction("addSlot", { slotId: num, slotType: type });
+            draw();
+          } catch (err) { alert(err.message); }
+          return;
+        }
+        if (state.slots.some((s) => s.id === num)) return alert("Slot already exists.");
         state.slots.push({ id: num, type, status: "AVAILABLE", ev: type === "EV", vip: type === "VIP" });
         saveState();
         draw();
@@ -872,33 +1072,42 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     return target ? `https://wa.me/${target}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
   }
 
-  function approveReservationById(id) {
+  async function approveReservationById(id) {
     if (session.role !== "ADMIN") {
       alert("Only Admin can approve reservation requests.");
       return false;
     }
     const r = state.reservations.find((x) => x.id === id);
     if (!r || r.status !== "PENDING_APPROVAL") return false;
-    const overlap = state.reservations.some((o) =>
-      o.id !== r.id && o.slotId === r.slotId && (o.status === "CONFIRMED" || o.status === "ACTIVE") &&
-      o.start < r.end && o.end > r.start
-    );
-    if (overlap) {
-      alert(`Cannot approve: slot ${r.slotId} already has an overlapping confirmed/active booking.`);
-      return false;
+    if (dbStatus.mode === "CLOUD_MYSQL") {
+      try {
+        await apiAction("resApprove", { reservationId: id });
+      } catch (err) {
+        alert(err.message);
+        return false;
+      }
+    } else {
+      const overlap = state.reservations.some((o) =>
+        o.id !== r.id && o.slotId === r.slotId && (o.status === "CONFIRMED" || o.status === "ACTIVE") &&
+        o.start < r.end && o.end > r.start
+      );
+      if (overlap) {
+        alert(`Cannot approve: slot ${r.slotId} already has an overlapping confirmed/active booking.`);
+        return false;
+      }
+      const slot = state.slots.find((s) => s.id === r.slotId);
+      if (!slot || slot.status === "DISABLED") {
+        alert(`Cannot approve: slot ${r.slotId} is disabled or missing.`);
+        return false;
+      }
+      if (slot.status === "AVAILABLE") slot.status = "RESERVED";
+      r.status = "CONFIRMED";
+      r.approvedBy = session.username;
+      r.approvedAt = new Date().toISOString();
+      addAudit("RESERVATION_APPROVE", `Approved reservation ${r.resCode || r.id} for ${r.vehicleNumber} (${r.slotId})`);
+      addNotif(`Reservation ${r.resCode || r.id} (${r.vehicleNumber} -> ${r.slotId}) APPROVED by Admin.`, "INFO");
+      saveState();
     }
-    const slot = state.slots.find((s) => s.id === r.slotId);
-    if (!slot || slot.status === "DISABLED") {
-      alert(`Cannot approve: slot ${r.slotId} is disabled or missing.`);
-      return false;
-    }
-    if (slot.status === "AVAILABLE") slot.status = "RESERVED";
-    r.status = "CONFIRMED";
-    r.approvedBy = session.username;
-    r.approvedAt = new Date().toISOString();
-    addAudit("RESERVATION_APPROVE", `Approved reservation ${r.resCode || r.id} for ${r.vehicleNumber} (${r.slotId})`);
-    addNotif(`Reservation ${r.resCode || r.id} (${r.vehicleNumber} -> ${r.slotId}) APPROVED by Admin.`, "INFO");
-    saveState();
 
     const ticketUrl = `${window.location.origin}/ticket?ticket=${encodeURIComponent(r.resCode || `RES-${r.id}`)}&vehicle=${encodeURIComponent(r.vehicleNumber)}&slot=${encodeURIComponent(r.slotId)}`;
     const waText = `Smart Parking Reservation APPROVED!\nReservation ID: ${r.resCode || r.id}\nVehicle: ${r.vehicleNumber}\nAssigned Slot: ${r.slotId}\nArrival: ${fmtDateTime(r.start)}\nPass: ${ticketUrl}`;
@@ -915,13 +1124,22 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     return true;
   }
 
-  function rejectReservationById(id) {
+  async function rejectReservationById(id) {
     if (session.role !== "ADMIN") {
       alert("Only Admin can reject reservation requests.");
       return false;
     }
     const r = state.reservations.find((x) => x.id === id);
     if (!r || r.status !== "PENDING_APPROVAL") return false;
+    if (dbStatus.mode === "CLOUD_MYSQL") {
+      try {
+        await apiAction("resReject", { reservationId: id });
+        return true;
+      } catch (err) {
+        alert(err.message);
+        return false;
+      }
+    }
     r.status = "REJECTED";
     r.rejectedBy = session.username;
     addAudit("RESERVATION_REJECT", `Rejected reservation ${r.resCode || r.id} for ${r.vehicleNumber}`);
@@ -947,21 +1165,21 @@ TOTAL PAID   : INR ${total.toFixed(2)}
         <button class="btn" id="modalDismissBtn">Later</button>
       </div>
     `);
-    document.getElementById("modalApproveBtn").addEventListener("click", () => {
+    document.getElementById("modalApproveBtn").addEventListener("click", async () => {
       closeModal();
-      approveReservationById(r.id);
+      await approveReservationById(r.id);
       navigate("reservations");
     });
-    document.getElementById("modalRejectBtn").addEventListener("click", () => {
+    document.getElementById("modalRejectBtn").addEventListener("click", async () => {
       closeModal();
-      rejectReservationById(r.id);
+      await rejectReservationById(r.id);
       navigate("reservations");
     });
     document.getElementById("modalDismissBtn").addEventListener("click", closeModal);
   }
 
   function renderReservations(host) {
-    state = loadState();
+    if (dbStatus.mode !== "CLOUD_MYSQL") state = loadState();
     const isAdmin = session.role === "ADMIN";
     const pendingCount = state.reservations.filter((r) => r.status === "PENDING_APPROVAL").length;
     const reserveUrl = `${window.location.origin}/reserve`;
@@ -1019,17 +1237,33 @@ TOTAL PAID   : INR ${total.toFixed(2)}
       alert("Customer Reservation Booking Link copied:\n" + reserveUrl);
     });
 
-    document.getElementById("resForm").addEventListener("submit", (e) => {
+    document.getElementById("resForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const slotId = document.getElementById("rSlot").value;
       const start = new Date(document.getElementById("rStart").value).toISOString();
       const end = new Date(document.getElementById("rEnd").value).toISOString();
       if (end <= start) return alert("Departure must be after arrival.");
+      const pendingOnly = !isAdmin || document.getElementById("rPending").checked;
+      const vehNo = document.getElementById("rVeh").value.trim().toUpperCase();
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          await apiAction("resCreate", {
+            vehicleNumber: vehNo,
+            vehicleType: document.getElementById("rType").value,
+            ownerName: document.getElementById("rOwner").value.trim(),
+            contactNumber: document.getElementById("rPhone").value.trim() || "9876543210",
+            slotId,
+            start,
+            end,
+            pendingOnly
+          });
+          renderReservations(host);
+        } catch (err) { alert(err.message); }
+        return;
+      }
       const overlap = state.reservations.some((r) => r.slotId === slotId && (r.status === "CONFIRMED" || r.status === "ACTIVE") && r.start < end && r.end > start);
       if (overlap) return alert("Slot already has an overlapping reservation.");
-      const pendingOnly = !isAdmin || document.getElementById("rPending").checked;
       const resCode = `RES-${Date.now().toString().slice(-6)}`;
-      const vehNo = document.getElementById("rVeh").value.trim().toUpperCase();
       if (!pendingOnly) {
         const slot = state.slots.find((s) => s.id === slotId);
         if (slot) slot.status = "RESERVED";
@@ -1055,14 +1289,14 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     });
 
     host.querySelectorAll("[data-approve]").forEach((b) => {
-      b.addEventListener("click", () => {
-        if (approveReservationById(Number(b.dataset.approve))) renderReservations(host);
+      b.addEventListener("click", async () => {
+        if (await approveReservationById(Number(b.dataset.approve))) renderReservations(host);
       });
     });
 
     host.querySelectorAll("[data-reject]").forEach((b) => {
-      b.addEventListener("click", () => {
-        if (rejectReservationById(Number(b.dataset.reject))) renderReservations(host);
+      b.addEventListener("click", async () => {
+        if (await rejectReservationById(Number(b.dataset.reject))) renderReservations(host);
       });
     });
 
@@ -1077,8 +1311,16 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     });
 
     host.querySelectorAll("[data-cancel]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = state.reservations.find((x) => x.id === Number(b.dataset.cancel));
+      b.addEventListener("click", async () => {
+        const id = Number(b.dataset.cancel);
+        if (dbStatus.mode === "CLOUD_MYSQL") {
+          try {
+            await apiAction("resCancel", { reservationId: id });
+            renderReservations(host);
+          } catch (err) { alert(err.message); }
+          return;
+        }
+        const r = state.reservations.find((x) => x.id === id);
         if (r) {
           r.status = "CANCELLED";
           const slot = state.slots.find((s) => s.id === r.slotId);
@@ -1090,8 +1332,16 @@ TOTAL PAID   : INR ${total.toFixed(2)}
     });
 
     host.querySelectorAll("[data-checkin]").forEach((b) => {
-      b.addEventListener("click", () => {
-        const r = state.reservations.find((x) => x.id === Number(b.dataset.checkin));
+      b.addEventListener("click", async () => {
+        const id = Number(b.dataset.checkin);
+        if (dbStatus.mode === "CLOUD_MYSQL") {
+          try {
+            await apiAction("resCheckin", { reservationId: id });
+            renderReservations(host);
+          } catch (err) { alert(err.message); }
+          return;
+        }
+        const r = state.reservations.find((x) => x.id === id);
         if (!r) return;
         const slot = state.slots.find((s) => s.id === r.slotId);
         if (slot) slot.status = "OCCUPIED";
@@ -1289,21 +1539,37 @@ TOTAL PAID   : INR ${total.toFixed(2)}
         </div>
       </form>`;
 
-    document.getElementById("settingsForm").addEventListener("submit", (e) => {
+    document.getElementById("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!isAdmin) return;
-      state.settings.upiVpa = document.getElementById("sUpi").value.trim();
-      state.settings.upiPayee = document.getElementById("sPayee").value.trim();
-      state.settings.qrPortalUrl = document.getElementById("sPortal").value.trim();
-      state.settings.evHourlyRate = Number(document.getElementById("sEv").value);
-      state.settings.lostTicketFee = Number(document.getElementById("sLost").value);
+      const newSettings = {
+        ...state.settings,
+        upiVpa: document.getElementById("sUpi").value.trim(),
+        upiPayee: document.getElementById("sPayee").value.trim(),
+        qrPortalUrl: document.getElementById("sPortal").value.trim(),
+        evHourlyRate: Number(document.getElementById("sEv").value),
+        lostTicketFee: Number(document.getElementById("sLost").value)
+      };
+      const newRates = {};
       Object.keys(CATEGORIES).forEach((k) => {
-        state.rates[k] = {
+        newRates[k] = {
           mins: Number(host.querySelector(`[data-rate-mins="${k}"]`).value),
           first: Number(host.querySelector(`[data-rate-first="${k}"]`).value),
           extra: Number(host.querySelector(`[data-rate-extra="${k}"]`).value)
         };
       });
+      if (dbStatus.mode === "CLOUD_MYSQL") {
+        try {
+          await apiAction("saveSettings", { settings: newSettings, rates: newRates });
+          alert("Settings & Tariffs saved to Cloud MySQL.");
+          renderSettings(host);
+        } catch (err) {
+          alert(err.message);
+        }
+        return;
+      }
+      state.settings = newSettings;
+      state.rates = newRates;
       addAudit("SETTINGS_UPDATE", "Updated web portal settings & tariffs");
       saveState();
       alert("Settings saved.");

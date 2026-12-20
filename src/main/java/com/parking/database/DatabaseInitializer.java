@@ -36,21 +36,34 @@ public final class DatabaseInitializer {
                 .replace("USE parking_management;", "USE `" + dbName + "`;");
         List<String> statements = splitSqlStatements(sqlScript);
 
-        try (Connection serverConn = DatabaseConnection.getServerConnection();
-             Statement stmt = serverConn.createStatement()) {
-            stmt.execute("CREATE DATABASE IF NOT EXISTS `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-            stmt.execute("USE `" + dbName + "`");
+        boolean dbReadyDirectly = false;
+        try (Connection direct = DatabaseConnection.getConnection()) {
+            dbReadyDirectly = direct != null && direct.isValid(3);
+        } catch (SQLException ignored) {
+        }
+
+        if (!dbReadyDirectly) {
+            try (Connection serverConn = DatabaseConnection.getServerConnection();
+                 Statement stmt = serverConn.createStatement()) {
+                stmt.execute("CREATE DATABASE IF NOT EXISTS `" + dbName + "` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+                stmt.execute("USE `" + dbName + "`");
+            }
         }
 
         // Migrate any pre-existing tables before running INSERT statements in the schema script
         ensureSchemaMigrations(dbName);
 
-        try (Connection serverConn = DatabaseConnection.getServerConnection();
-             Statement stmt = serverConn.createStatement()) {
+        try (Connection conn = DatabaseConnection.getConnection();
+             Statement stmt = conn.createStatement()) {
             for (String sql : statements) {
-                if (!sql.isBlank()) {
-                    stmt.execute(sql);
+                if (sql.isBlank()) {
+                    continue;
                 }
+                String upper = sql.trim().toUpperCase();
+                if (upper.startsWith("CREATE DATABASE") || upper.startsWith("USE ")) {
+                    continue;
+                }
+                stmt.execute(sql);
             }
         }
 

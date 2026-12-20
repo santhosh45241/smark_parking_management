@@ -103,6 +103,20 @@ java -jar target/smart-parking-system.jar
 
 ---
 
+## Connect Shared Cloud MySQL with Vercel & Desktop App
+
+Both the **Vercel Web Portal** (`api/*.js`) and the **Java Swing Desktop App** support sharing one live Cloud MySQL database (e.g. **TiDB Cloud Serverless**, **Aiven for MySQL**, or **Railway MySQL**):
+
+1. **Create a Cloud MySQL database** (for example, a free **TiDB Cloud** or **Aiven MySQL** cluster) and create/select database `parking_management`.
+2. **Add Environment Variables in Vercel Dashboard** (*Project Settings -> Environment Variables*):
+   - Either `MYSQL_URL` = `mysql://USER:PASSWORD@HOST:PORT/parking_management`
+   - Or individual variables: `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_SSL=true`
+   - Optional: `AUTH_SECRET` (random secret string for portal session signing)
+3. **Redeploy Vercel** (or push to `main`). On the first request to `/api/health` or `/`, Vercel automatically initializes all 13 tables, 36 slots, default tariffs, `admin` / `admin123`, and `operator` / `operator123`.
+4. **Point the Java Desktop App to the same Cloud MySQL**: Open **Settings -> Database Settings** inside the Java app (or set `PARKING_DB_HOST`, `PARKING_DB_PORT`, `PARKING_DB_NAME`, `PARKING_DB_USER`, `PARKING_DB_PASSWORD`) and click **Save Database Settings**.
+
+---
+
 ## Project Structure
 
 ```text

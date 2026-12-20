@@ -225,6 +225,22 @@
       return null;
     }
 
+    let cloudPublicData = null;
+
+    async function refreshCloudInfo() {
+      try {
+        const res = await fetch("/api/public?action=info", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.configured) {
+            cloudPublicData = data;
+            populateSlots();
+            updateEstimate();
+          }
+        }
+      } catch (_) {}
+    }
+
     function toLocalVal(d) {
       const p = (n) => String(n).padStart(2, "0");
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
@@ -246,7 +262,9 @@
     function populateSlots() {
       const cat = CATEGORIES[typeSelect.value];
       const portal = loadPortalState();
-      const slots = (portal && Array.isArray(portal.slots)) ? portal.slots : defaultSlots();
+      const slots = cloudPublicData && Array.isArray(cloudPublicData.slots)
+        ? cloudPublicData.slots
+        : ((portal && Array.isArray(portal.slots)) ? portal.slots : defaultSlots());
       const compat = slots.filter((s) => s.status !== "DISABLED" && cat.slots.includes(s.type));
       slotSelect.innerHTML = `<option value="AUTO">Auto-Assign Best Available Bay</option>` +
         compat.map((s) => `<option value="${s.id}">${s.id} (${s.type} - ${s.status})</option>`).join("");
@@ -255,7 +273,9 @@
     function updateEstimate() {
       const vt = typeSelect.value;
       const portal = loadPortalState();
-      const r = (portal && portal.rates && portal.rates[vt]) ? portal.rates[vt] : CATEGORIES[vt].rate;
+      const r = (cloudPublicData && cloudPublicData.rates && cloudPublicData.rates[vt])
+        ? cloudPublicData.rates[vt]
+        : ((portal && portal.rates && portal.rates[vt]) ? portal.rates[vt] : CATEGORIES[vt].rate);
       const start = new Date(startInput.value);
       const end = new Date(endInput.value);
       const mins = Math.max(1, Math.round((end - start) / 60000));
@@ -277,8 +297,9 @@
     initTimes();
     populateSlots();
     updateEstimate();
+    refreshCloudInfo();
 
-    document.getElementById("reserveForm").addEventListener("submit", (e) => {
+    document.getElementById("reserveForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       errMsg.textContent = "";
 
@@ -308,6 +329,44 @@
 
       const startIso = startDt.toISOString();
       const endIso = endDt.toISOString();
+
+      // Try Cloud MySQL backend first
+      if (cloudPublicData) {
+        try {
+          const resp = await fetch("/api/public?action=reserve", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              vehicleNumber: veh,
+              vehicleType: vt,
+              ownerName: owner,
+              contactNumber: phone,
+              slotId: slotSelect.value,
+              start: startIso,
+              end: endIso
+            })
+          });
+          const data = await resp.json();
+          if (!resp.ok) {
+            errMsg.textContent = data.error || "Could not submit reservation.";
+            return;
+          }
+          window.__lastSubmittedRes = {
+            resId: data.resCode,
+            veh, vt, owner, phone,
+            chosenSlot: data.slotId,
+            startDt, endDt, startIso, endIso,
+            estAmt: Number(data.estimatedFee || updateEstimate()),
+            cloud: true
+          };
+          renderConfirmationView(window.__lastSubmittedRes, data.status || "PENDING_APPROVAL");
+          return;
+        } catch (netErr) {
+          errMsg.textContent = "Network error communicating with database.";
+          return;
+        }
+      }
+
       const portal = loadPortalState();
       const slots = (portal && Array.isArray(portal.slots)) ? portal.slots : defaultSlots();
       const reservations = (portal && Array.isArray(portal.reservations)) ? portal.reservations : [];
@@ -364,7 +423,7 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(portal));
       }
 
-      window.__lastSubmittedRes = { resId, veh, vt, owner, phone, chosenSlot, startDt, endDt, startIso, endIso, estAmt };
+      window.__lastSubmittedRes = { resId, veh, vt, owner, phone, chosenSlot, startDt, endDt, startIso, endIso, estAmt, cloud: false };
       renderConfirmationView(window.__lastSubmittedRes, "PENDING_APPROVAL");
     });
 
@@ -428,8 +487,20 @@
       document.getElementById("waShareBtn").href = `https://wa.me/?text=${encodeURIComponent(msg)}`;
     }
 
-    document.getElementById("refreshStatusBtn").addEventListener("click", () => {
+    document.getElementById("refreshStatusBtn").addEventListener("click", async () => {
       if (!window.__lastSubmittedRes) return;
+      if (window.__lastSubmittedRes.cloud) {
+        try {
+          const r = await fetch(`/api/public?action=status&id=${encodeURIComponent(window.__lastSubmittedRes.resId)}`, { cache: "no-store" });
+          if (r.ok) {
+            const data = await r.json();
+            if (data && data.status) {
+              renderConfirmationView(window.__lastSubmittedRes, data.status);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
       const portal = loadPortalState();
       const match = portal && Array.isArray(portal.reservations)
         ? portal.reservations.find((r) => r.resCode === window.__lastSubmittedRes.resId)

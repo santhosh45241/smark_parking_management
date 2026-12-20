@@ -2,6 +2,14 @@
 target/
 dependency-reduced-pom.xml
 
+# Node dependencies & env secrets
+node_modules/
+.env
+.env.local
+.env.*.local
+.vercel/
+dist/
+
 # Local WhatsApp Web session & Node dependencies (contains private session tokens)
 whatsapp-bridge/node_modules/
 whatsapp-bridge/.wwebjs_auth/

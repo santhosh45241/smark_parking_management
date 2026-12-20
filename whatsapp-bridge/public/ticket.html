@@ -86,7 +86,7 @@
         <div class="row"><span>Ticket ID</span><span id="ticketVal">-</span></div>
         <div class="row"><span>Assigned Slot</span><span id="slotVal">-</span></div>
         <div id="entryRow" class="row" style="display:none;"><span>Entry Time</span><span id="entryVal">-</span></div>
-        <div class="row"><span>Status</span><span style="color:#065f46;">ACTIVE PASS</span></div>
+        <div class="row"><span>Status</span><span id="statusVal" style="color:#065f46;">ACTIVE PASS</span></div>
       </div>
       <div class="actions">
         <button class="btn-print" onclick="window.print()">Print / Save PDF</button>
@@ -101,18 +101,42 @@
     const vehicle = (params.get("vehicle") || "TN01AB1234").trim().toUpperCase();
     const slot = (params.get("slot") || "CAR-01").trim().toUpperCase();
     const entry = (params.get("entry") || "").trim();
-    const payload = `SPLMS|TKT:${ticket}|VEH:${vehicle}|SLOT:${slot}`;
 
-    document.getElementById("vehBadge").textContent = vehicle;
-    document.getElementById("ticketVal").textContent = ticket;
-    document.getElementById("slotVal").textContent = slot;
-    if (entry) {
-      document.getElementById("entryRow").style.display = "flex";
-      document.getElementById("entryVal").textContent = entry;
+    function drawTicket(t, v, s, e, st) {
+      const payload = `SPLMS|TKT:${t}|VEH:${v}|SLOT:${s}`;
+      document.getElementById("vehBadge").textContent = v;
+      document.getElementById("ticketVal").textContent = t;
+      document.getElementById("slotVal").textContent = s;
+      if (e) {
+        document.getElementById("entryRow").style.display = "flex";
+        document.getElementById("entryVal").textContent = e;
+      }
+      if (st) {
+        document.getElementById("statusVal").textContent = st;
+      }
+      QRCode.toString(payload, { type: "svg", width: 210, margin: 1 }, (err, svg) => {
+        if (!err) document.getElementById("qrBox").innerHTML = svg;
+      });
     }
-    QRCode.toString(payload, { type: "svg", width: 210, margin: 1 }, (err, svg) => {
-      if (!err) document.getElementById("qrBox").innerHTML = svg;
-    });
+
+    drawTicket(ticket, vehicle, slot, entry, "ACTIVE PASS");
+
+    if (params.get("ticket")) {
+      fetch(`/api/public?action=ticket&code=${encodeURIComponent(ticket)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data && data.code) {
+            drawTicket(
+              data.code,
+              data.vehicleNumber || vehicle,
+              data.slotId || slot,
+              data.time ? new Date(data.time).toLocaleString() : entry,
+              data.status || "ACTIVE PASS"
+            );
+          }
+        })
+        .catch(() => {});
+    }
   </script>
 </body>
 </html>
